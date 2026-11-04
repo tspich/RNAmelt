@@ -338,18 +338,16 @@ tailwind.config = {
           <label class="text-xs font-medium block mb-1" for="advBoundsMode">Baseline slopes</label>
           <select id="advBoundsMode" class="sb-input adv-input"
             title="unbounded: free · loose: folded slope ≥ 0 · positive: both ≥ 0">
-            <option value="">default</option>
+            <option value="">unbounded (default)</option>
             <option value="loose">loose</option>
             <option value="positive">positive</option>
-            <option value="unbounded">unbounded</option>
           </select>
         </div>
         <div>
           <label class="text-xs font-medium block mb-1" for="advStrategy">Fit strategy</label>
           <select id="advStrategy" class="sb-input adv-input"
             title="multistart: one fit per ΔH seed, lowest residual wins (slower). Not used by the global fit.">
-            <option value="">default</option>
-            <option value="single">single</option>
+            <option value="">single (default)</option>
             <option value="multistart">multistart</option>
           </select>
         </div>
@@ -672,8 +670,10 @@ json.dumps({"border": VanHoffSettings().border, "lin_init": FitInitSettings().li
   document.getElementById('advLinInit').placeholder = d.lin_init;
   document.getElementById('advDHInit').placeholder  = "van't Hoff";
   document.getElementById('advDSInit').placeholder  = "van't Hoff";
-  document.querySelector('#advBoundsMode option[value=""]').textContent = `default (${d.bounds_mode})`;
-  document.querySelector('#advStrategy option[value=""]').textContent   = 'default (single)';
+  // The blank option is the default, named after it; the same mode is not
+  // listed a second time.
+  document.querySelector('#advBoundsMode option[value=""]').textContent = `${d.bounds_mode} (default)`;
+  document.querySelector(`#advBoundsMode option[value="${d.bounds_mode}"]`)?.remove();
 }
 
 // ── Upload ────────────────────────────────────────────────────────────────────
