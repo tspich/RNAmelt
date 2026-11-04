@@ -525,7 +525,8 @@ def plot_conc(result, *, ax=None, figsize=(13, 5), legend=True):
     ax.set_xlabel(r"$\ln(C_T / f)$", fontsize=12)
     ax.set_ylabel(r"$1 / T_m$ [K$^{-1}$]", fontsize=12)
     ax.set_title("Van't Hoff regression", fontsize=14)
-    ax.legend(loc="lower left", fontsize="small")
+    if legend:
+        ax.legend(loc="lower left", fontsize="small")
     #fig.tight_layout()
     return fig, ax
 

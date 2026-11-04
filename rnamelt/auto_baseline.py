@@ -13,9 +13,12 @@ without windows.
 Algorithm (signed second derivative + convergence trim)
 -------------------------------------------------------
 1. Transition direction from the sign of ``S[-n_edge:] - S[:n_edge]``.
-2. ``dS/dT`` and ``d^2 S/dT^2`` (Savitzky-Golay by default).
+2. ``dS/dT`` and ``d^2 S/dT^2`` (Savitzky-Golay by default, both over
+   ``smooth_width`` °C).
 3. Transition centre: the signed ``dS/dT`` extremum consistent with the
-   direction.
+   direction, searched away from the scan ends, where the one-sided
+   Savitzky-Golay fit amplifies the noise, unless ``dS/dT`` still rises
+   towards an end (the transition runs into it).
 Then, on each side of the centre (the high-T side is the low-T side of the
 curve seen backwards, x = -T):
 4. Shoulder: the signed ``d^2`` extremum closest to the centre.
@@ -41,6 +44,17 @@ import numpy as np
 # clean plateaus sit at the noise level, well below both.
 _ARTIFACT_FRAC = 0.30
 _ARTIFACT_NOISE_K = 3.0
+# Savitzky-Golay polynomial order. For d^2, orders 2 and 3 coincide away from
+# the scan edges, and higher orders smooth less.
+_SG_ORDER = 3
+
+
+def _sg_points(width: float, dt: float) -> int:
+    """Odd Savitzky-Golay window length (points) spanning ``width`` °C at
+    sampling step ``dt``, and at least _SG_ORDER + 2."""
+    n = int(round(width / dt)) + 1
+    n = n if n % 2 == 1 else n + 1
+    return max(n, _SG_ORDER + 2)
 
 
 def _trim_by_convergence(x: np.ndarray, S: np.ndarray, conv_tol: float = 0.05,
@@ -116,9 +130,7 @@ def find_baselines(
     T: np.ndarray,
     signal: np.ndarray,
     smooth: bool = True,
-    smooth_w1: int = 11,
-    smooth_w2: int = 21,
-    smooth_p: int = 3,
+    smooth_width: float = 10.0,
     zero_tol_frac: float = 0.10,
     outlier_conv_tol: float = 0.05,
     outlier_max_drop_frac: float = 0.33,
@@ -131,8 +143,9 @@ def find_baselines(
     ----------
     T, signal : arrays; T strictly ascending.
     smooth : if False, uses ``np.gradient`` for both derivatives.
-    smooth_w1, smooth_w2, smooth_p : Savitzky-Golay windows for d1 / d2 and
-        polynomial order.
+    smooth_width : Savitzky-Golay window (°C) of d1 and d^2 (cubic
+        polynomial). Below ~7 °C d^2 is dominated by noise and the
+        windows jump. At 0.5 °C sampling, 10 °C is 21 points.
     zero_tol_frac : the walk-out stops when d^2 has decayed to this fraction
         of the shoulder peak (0 = walk until d^2 changes sign).
     outlier_conv_tol : relative RMS improvement below which trimming stops.
@@ -154,9 +167,10 @@ def find_baselines(
 
     if smooth:
         from scipy.signal import savgol_coeffs, savgol_filter
-        w1 = smooth_w1 if smooth_w1 % 2 == 1 else smooth_w1 + 1
-        w2 = smooth_w2 if smooth_w2 % 2 == 1 else smooth_w2 + 1
-        p = min(smooth_p, min(w1, w2) - 1)
+        if not smooth_width > 0:
+            raise ValueError(f"smooth_width must be > 0 °C, got {smooth_width!r}")
+        w1 = w2 = _sg_points(smooth_width, dt)
+        p = _SG_ORDER
         if n < w2:
             raise ValueError(f"need at least {w2} points for smoothing; got {n}")
         d1 = savgol_filter(S, w1, p, deriv=1) / dt
@@ -174,7 +188,19 @@ def find_baselines(
     sigma_S = 1.4826 * float(np.median(np.abs(dd - np.median(dd)))) / np.sqrt(6.0)
     d2_noise = sigma_S * d2_gain / (dt * dt)
 
-    peak_idx = int(np.argmax(d1) if direction_up else np.argmin(d1))
+    # Centre: the d1 extremum away from the scan ends, where the one-sided
+    # Savitzky-Golay fit amplifies the noise (on a noisy curve the edge would
+    # otherwise win over the transition). If d1 still rises at the border of
+    # that range, the transition runs into the scan end, and the search
+    # continues to the end.
+    h = w1 // 2 if smooth else 1
+    lo, hi = (h, n - h) if n > 2 * h + 2 else (0, n)
+    sd1 = d1 if direction_up else -d1
+    peak_idx = lo + int(np.argmax(sd1[lo:hi]))
+    if peak_idx == lo and lo > 0:
+        peak_idx = int(np.argmax(sd1[:lo + 1]))
+    elif peak_idx == hi - 1 and hi < n:
+        peak_idx = hi - 1 + int(np.argmax(sd1[hi - 1:]))
     # d^2 is positive on the cold side of a rising transition and negative on
     # the hot side; flipped for a falling one. Seen backwards (x = -T) the hot
     # side is a cold side with the opposite sign, and d^2 is unchanged.

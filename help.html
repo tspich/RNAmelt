@@ -114,7 +114,6 @@ tailwind.config = {
         <a class="toc-link indent" href="#api-seeds">Starting values</a>
         <a class="toc-link indent" href="#api-results">Results</a>
         <a class="toc-link indent" href="#api-plotting">Plotting</a>
-        <a class="toc-link" href="#model">3. Two-state model</a>
       </div>
     </nav>
 
@@ -131,14 +130,19 @@ tailwind.config = {
 20.0,        0.412,    0.388,    0.401
 20.5,        0.415,    0.391,    0.404
 ...</code></pre>
+        <p>Samples measured at other temperatures go after a further column named <code>temperature</code>: every signal column belongs to the nearest temperature column to its left, so each block has its own temperatures. Column names must not repeat across blocks, and blocks may differ in length.</p>
+<pre><code>temperature, A1,    A2,    temperature, B1
+20.0,        0.412, 0.388, 20.3,        0.520
+20.5,        0.415, 0.391, 21.0,        0.523
+...</code></pre>
 
         <h3 id="workflow">Workflow</h3>
         <ol class="dec">
-          <li>Drag &amp; drop a CSV onto the upload zone — or click to browse.</li>
-          <li>Choose the structure type: <em>Heterodimer</em> (two different strands), <em>Homodimer</em> (self-complementary) or <em>Monomer</em> (hairpin).</li>
-          <li>Pick a signal column, or one of the multi-column modes: <code>multi (shared ΔH fit)</code> or <code>concentration series</code>.</li>
-          <li>Enter the oligo concentration C<sub>T</sub> in µM — per strand, required for dimers. In the multi-column modes each column gets its own C<sub>T</sub> pill.</li>
-          <li>If the two strands of a heterodimer are not in equal amounts, tick <strong>Unequal strand concentrations</strong> and enter strand A and strand B separately (on each pill in the multi-column modes). The folded fraction then refers to the limiting strand, and T<sub>m</sub> uses the effective concentration max(A, B) − min(A, B)/2. A blank B means equal strands.</li>
+          <li>Drag &amp; drop a CSV onto the upload zone — or click to browse. Without data of your own, <strong>Example data</strong> (top right, next to Help) loads nine simulated melting curves of a two-state heteroduplex from MeltR (data set DS2 of <code>df.test.data</code>, Sieg et al. 2023), with their concentrations already filled in.</li>
+          <li>A <strong>Sample information</strong> dialog opens before the first analysis. Choose the structure type — <em>Heterodimer</em> (two different strands), <em>Homodimer</em> (self-complementary) or <em>Monomer</em> (hairpin) — and enter the per-strand concentration C<sub>T</sub> (µM) of every curve, or one value for all with <strong>Apply</strong>. For a dimer every curve needs a concentration. <strong>Analyse</strong> stores the values in the sidebar and runs the analysis. <strong>Later</strong> (or Esc) closes the dialog without running, and the values can then be entered in the sidebar.</li>
+          <li>Pick a signal column, or one of the multi-column modes: <code>global fit (shared ΔH, ΔS)</code> or <code>concentration series</code>.</li>
+          <li>The structure type and C<sub>T</sub> can be changed in the sidebar at any time. C<sub>T</sub> is in µM per strand and required for dimers. In the multi-column modes each column gets its own C<sub>T</sub> pill. A monomer needs no C<sub>T</sub>, as its T<sub>m</sub> does not depend on concentration, and in the global fit all its columns are then fitted.</li>
+          <li>If the two strands of a heterodimer are not in equal amounts, tick <strong>Unequal strand concentrations</strong> (in the dialog or the sidebar) and enter strand A and strand B separately (on each pill in the multi-column modes). The folded fraction then refers to the limiting strand, and T<sub>m</sub> uses the effective concentration max(A, B) − min(A, B)/2. A blank B means equal strands.</li>
           <li>Check the baseline windows (see below). Each curve's windows are detected automatically the first time you open it; adjust them if needed.</li>
           <li>Click <strong>▶ Run analysis</strong>. Three Tm estimates are returned: raw (baseline intersection), van't Hoff linearisation, and the full non-linear two-state fit.</li>
         </ol>
@@ -158,8 +162,9 @@ tailwind.config = {
         <ul class="disc">
           <li>Every curve gets its own windows. They are <strong>detected automatically</strong> the first time a curve is shown: the first column on file load, each column when you select it, and every curve when you enter a multi-column mode. Windows you have set are kept when you come back to a curve.</li>
           <li>If a plateau is missing from the scan, drag the two handles of that baseline together: a zero-width window gives a flat baseline at the signal measured there.</li>
+          <li>Detection relies on heuristics, and the right windows are not always obvious. On some curves it places a window badly, for example when the signal still bends near a plateau, which can cut part of the plateau from the fit window and change the results noticeably. Check the windows, in particular that the fit window covers the plateaus.</li>
           <li>If detection fails, windows at the scan edges are used and an amber warning names the curve. Check those windows; the warning disappears once you edit them.</li>
-          <li><strong>⚙ Auto detect</strong> re-detects the curve being edited. In the multi-column modes, <strong>⚙ Detect all baselines</strong> re-detects every curve; click a C<sub>T</sub> pill to inspect or edit that curve's windows. When re-detection fails, windows you already had are kept.</li>
+          <li><strong>⚙ Auto detect</strong> re-detects the curve being edited. In the multi-column modes, <strong>⚙ Detect all baselines</strong> re-detects every curve; click a C<sub>T</sub> pill to inspect or edit that curve's windows: its curve is highlighted in the plot, with its windows shaded (the concentration series shows all four window edges, the global fit only the fit window, as it does not use the inner edges). When re-detection fails, windows you already had are kept.</li>
         </ul>
 
         <h3 id="advanced">Advanced settings</h3>
@@ -170,7 +175,7 @@ tailwind.config = {
             <tr><td>van't Hoff border</td><td><code>0.15</code></td><td>Fraction of θ trimmed at each end of the van't Hoff regression; larger keeps fewer, more central points (0–0.5).</td></tr>
             <tr><td>lin_init</td><td><code>10</code></td><td>Number of first / last points averaged to seed the baseline intercepts of the fit.</td></tr>
             <tr><td>ΔH start, ΔS start</td><td>van't Hoff</td><td>Starting values of the non-linear fit (folding, so negative). ΔS is in cal/(mol·K), like the results. A value you leave blank comes from the van't Hoff estimate.</td></tr>
-            <tr><td>Baseline slopes</td><td><code>physical</code></td><td><code>physical</code>: slopes capped from the data · <code>loose</code>: folded slope ≥ 0 · <code>positive</code>: both ≥ 0 · <code>unbounded</code>: free.</td></tr>
+            <tr><td>Baseline slopes</td><td><code>unbounded</code></td><td><code>unbounded</code>: free · <code>loose</code>: folded slope ≥ 0 · <code>positive</code>: both ≥ 0.</td></tr>
             <tr><td>Fit strategy</td><td><code>single</code></td><td><code>multistart</code> runs one fit per ΔH seed and keeps the best — slower, but more robust for hard curves. Not used by the multi (shared ΔH) fit.</td></tr>
           </tbody>
         </table>
@@ -194,19 +199,19 @@ tailwind.config = {
               <td>Tm by baseline intersection, van't Hoff linearisation, and a full two-state non-linear fit. Returns ΔH / ΔS / ΔG / Tm from each method.</td>
             </tr>
             <tr>
-              <td><strong>Shared-ΔH multi</strong></td>
-              <td><code>multi (shared ΔH fit)</code></td>
+              <td><strong>Global fit</strong></td>
+              <td><code>global fit (shared ΔH, ΔS)</code></td>
               <td>Joint fit across all columns sharing ΔH and ΔS, with independent baselines per column. Each column carries its own concentration.</td>
             </tr>
             <tr>
               <td><strong>Concentration series</strong></td>
               <td><code>concentration series</code></td>
-              <td>Extracts three Tm values per column (raw / vH / full fit) and fits <code>1/Tm = (R/ΔH)·ln(C_T/f) + ΔS/ΔH</code> for each. <code>f = 1</code> for homodimers, <code>f = 4</code> for heterodimers. Not applicable to monomers, whose Tm does not depend on concentration.</td>
+              <td>Extracts three Tm values per column (raw / vH / full fit) and fits <code>1/Tm = (R/ΔH)·ln(C_T/f) + ΔS/ΔH</code> for each. <code>f = 1</code> for homodimers, <code>f = 4</code> for heterodimers. Not applicable to monomers, whose Tm does not depend on concentration. In the plot, the raw Tm of each curve is marked by a point on the curve.</td>
             </tr>
           </tbody>
         </table>
 
-        <p>The two-state fit of a single curve, the multi fit and the concentration series show <strong>± standard errors</strong> for ΔH, ΔS and ΔG (and for the fitted Tm of a single curve). The van't Hoff estimate and the raw Tm of a single curve have none. They include the ΔH–ΔS correlation, which makes the ΔG error much smaller than the ΔH and ΔS errors suggest. A concentration series needs at least 3 curves for an error, and a parameter held at a fit bound has none; a note then says why. The errors reflect measurement noise only, not the choice of baseline windows — comparing the three series and the multi fit gives a sense of that.</p>
+        <p>The two-state fit of a single curve, the global fit and the concentration series show <strong>± standard errors</strong> for ΔH, ΔS and ΔG (and for the fitted Tm of a single curve). The van't Hoff estimate and the raw Tm of a single curve have none. They include the ΔH–ΔS correlation, which makes the ΔG error much smaller than the ΔH and ΔS errors suggest. A concentration series needs at least 3 curves for an error, and a parameter held at a fit bound has none; a note then says why. The errors reflect measurement noise only, not the choice of baseline windows — comparing the three series and the global fit gives a sense of that.</p>
 
         <h3 id="charts">Chart interactions</h3>
         <p>All three plots (melting curve, van't Hoff / concentration regression, derivative) are interactive:</p>
@@ -222,7 +227,7 @@ tailwind.config = {
         <p>Zooming and panning act on both axes simultaneously. The shaded baseline-window overlay on the melting-curve plot follows the zoom — useful for inspecting the baseline regions or the steep part of the transition without re-running the fit.</p>
 
         <h3 id="download">Download results</h3>
-        <p><strong>⬇ Download results CSV</strong> saves a results file containing a per-column block (raw / vH / full-fit / multi columns) and, for concentration mode, an additional block with the per-curve table and the three regressions. <strong>⬇ Download plots (SVG)</strong> saves each visible chart as a vector SVG image, as shown, including the current zoom. SVG files open in Inkscape, Illustrator or a browser, and stay sharp at any size. Text uses standard system fonts, so tick labels can look slightly different from the page.</p>
+        <p><strong>⬇ Download results CSV</strong> saves a results file containing a per-column block (raw / vH / full-fit / global-fit columns) and, for concentration mode, an additional block with the per-curve table and the three regressions. <strong>⬇ Download plots (SVG)</strong> saves each visible chart as a vector SVG image, as shown, including the current zoom. SVG files open in Inkscape, Illustrator or a browser, and stay sharp at any size. Text uses standard system fonts, so tick labels can look slightly different from the page.</p>
       </section>
 
       <!-- ──────────────── PYTHON API ──────────────── -->
@@ -255,7 +260,7 @@ if f.ok:
 else:
     print(f.error)</code></pre>
         <p>Data and concentration are all a default run needs. Baseline windows are detected automatically, and the fit is seeded from the van't Hoff estimate.</p>
-        <p>For a heterodimer whose two strands are not in equal amounts, give both strand concentrations as a pair (µM). The folded fraction then refers to the limiting strand, and T<sub>m</sub> uses the effective concentration <code>c.c_eff</code> (see <a class="inline" href="#model">Two-state model</a>):</p>
+        <p>For a heterodimer whose two strands are not in equal amounts, give both strand concentrations as a pair (µM). The folded fraction then refers to the limiting strand, and T<sub>m</sub> uses the effective concentration <code>c.c_eff</code>, max(A, B) − min(A, B)/2 in M:</p>
 <pre><code>c = SingleCurve(T, signal, oligoC=(0.5, 1.0))   # strand A, strand B</code></pre>
 
         <h3 id="api-windows">Baseline windows</h3>
@@ -289,11 +294,10 @@ cdr.per_curve, cdr.skipped</code></pre>
           <tbody>
             <tr><td><code>windows</code></td><td><code>WindowSettings</code></td><td><code>detector</code> options for baseline detection, <code>fallback_width</code></td></tr>
             <tr><td><code>solver</code></td><td><code>SolverSettings</code></td><td><code>scipy.optimize.least_squares</code> options: <code>max_nfev</code>, tolerances, <code>loss</code>, <code>f_scale</code>, <code>x_scale</code>, …</td></tr>
-            <tr><td><code>vh</code></td><td><code>VanHoffSettings</code></td><td>van't Hoff: <code>border</code> (θ range kept), <code>t1_min</code> / <code>t1_max</code>, <code>T_scale</code></td></tr>
-            <tr><td><code>fit_init</code></td><td><code>FitInitSettings</code></td><td>starting values: <code>seed_from</code>, <code>dH_init</code>, <code>dS_init</code>, <code>lin_init</code>, <code>b1_init</code>, <code>b2_init</code>, fallbacks and plausible ranges</td></tr>
-            <tr><td><code>bounds</code></td><td><code>BoundsSettings</code></td><td><code>mode</code> (baseline slopes: <code>physical</code> · <code>loose</code> · <code>positive</code> · <code>unbounded</code>), <code>dH</code> / <code>dS</code> boxes, <code>slope_cap_k</code>, <code>Tm_margin</code></td></tr>
-            <tr><td><code>multistart</code></td><td><code>MultistartSettings</code></td><td><code>dH_seeds</code>, <code>fwhm_factors</code>, <code>seed_Tm_K</code>, <code>min_abs_dH</code></td></tr>
-            <tr><td><code>raw</code></td><td><code>RawSettings</code></td><td><code>edge_skip</code> for the raw-Tm crossing search</td></tr>
+            <tr><td><code>vh</code></td><td><code>VanHoffSettings</code></td><td>van't Hoff: <code>border</code> (θ range kept), <code>T_scale</code></td></tr>
+            <tr><td><code>fit_init</code></td><td><code>FitInitSettings</code></td><td>starting values: <code>seed_from</code>, <code>dH_init</code>, <code>dS_init</code>, <code>lin_init</code>, <code>b1_init</code>, <code>b2_init</code>, fallbacks</td></tr>
+            <tr><td><code>bounds</code></td><td><code>BoundsSettings</code></td><td><code>mode</code> (baseline slopes: <code>unbounded</code> · <code>loose</code> · <code>positive</code>), <code>dH</code> / <code>dS</code> boxes</td></tr>
+            <tr><td><code>multistart</code></td><td><code>MultistartSettings</code></td><td><code>dH_seeds</code></td></tr>
           </tbody>
         </table>
         <p>Pass a partial dict <strong>per curve</strong> (validated when the curve is built — typos raise <code>ValueError</code>) or <strong>per call</strong> (applies to that call only):</p>
@@ -302,7 +306,7 @@ cdr.per_curve, cdr.skipped</code></pre>
 c.fit(solver={"max_nfev": 500})
 c.fit(bounds_mode="unbounded")          # shortcut for bounds={"mode": ...}
 c.fit(strategy="multistart")            # one fit per dH seed, lowest RMS wins
-c.vant_hoff(vh={"t1_min": 2.9, "t1_max": 3.1})
+c.vant_hoff(vh={"border": 0.2})
 
 m.conc_dependency(fit_init={"seed_from": "user", "dH_init": -100, "dS_init": -0.28})
 m.global_fit(bounds={"dH": (-250, 0)})</code></pre>
@@ -319,14 +323,14 @@ m.global_fit(bounds={"dH": (-250, 0)})</code></pre>
             <tr><td><code>"fallback"</code></td><td><code>dH_fallback</code> / <code>dS_fallback</code>, without running van't Hoff</td></tr>
           </tbody>
         </table>
-        <p>The van't Hoff dH and dS are used as a pair: if either falls outside its plausible range, both fall back. <code>SingleFit.seed</code> and <code>GlobalFit.seed</code> report the values used and where each came from.</p>
+        <p>The van't Hoff dH and dS are used as a pair: if either falls outside the fit bounds (<code>bounds["dH"]</code>, <code>bounds["dS"]</code>), both fall back. <code>SingleFit.seed</code> and <code>GlobalFit.seed</code> report the values used and where each came from.</p>
 
         <h3 id="api-results">Results</h3>
         <p>Every analysis returns a NamedTuple from <code>rnamelt.results</code>: <code>RawTm</code>, <code>VanHoffFit</code>, <code>SingleFit</code>, <code>GlobalFit</code> (holds <code>GlobalFitCurve</code>s) and <code>ConcDepResult</code> (holds <code>ConcentrationCurve</code>s and three <code>ConcentrationSeries</code>). A failed analysis is <strong>returned, not raised</strong>: <code>ok</code> is <code>False</code> and <code>error</code> says why — check <code>ok</code> before reading values.</p>
         <ul class="disc">
           <li><code>converged = False</code>: the solver stopped at <code>max_nfev</code>. The best result is returned anyway, with a <code>ConvergenceWarning</code>.</li>
           <li><code>SingleFit</code>, <code>GlobalFit</code> and each <code>ConcentrationSeries</code> carry standard errors <code>SE_dH</code>, <code>SE_dS</code>, <code>SE_dG</code> and <code>cov_dH_dS</code> (<code>SingleFit</code> also <code>SE_Tm</code>) — from the fit covariance s²·(JᵀJ)⁻¹, or from the scatter about the regression line (needs ≥ 3 curves). The ΔG error includes the ΔH–ΔS covariance. When undefined (2 curves, ΔH / ΔS at a bound) they are <code>None</code> and <code>SE_note</code> says why.</li>
-          <li>A fit whose model Tm lies more than <code>bounds["Tm_margin"]</code> (3 °C) outside the fitted temperature range did not find the transition and is returned with <code>ok = False</code>.</li>
+          <li>A fit whose model Tm lies outside the fitted temperature range did not find the transition and is returned with <code>ok = False</code>.</li>
         </ul>
         <p>Units: ΔH in kcal/mol, ΔS in kcal/(mol·K), ΔG in kcal/mol at 37 °C, Tm in °C (<code>ConcentrationCurve</code> also gives <code>Tm_*_K</code> in K), C<sub>T</sub> (<code>c0</code>) in M, <code>oligoC</code> in µM, baselines as <code>(slope, intercept)</code>.</p>
 
@@ -337,27 +341,6 @@ m.global_fit(bounds={"dH": (-250, 0)})</code></pre>
 fig, axes = plots.plot_single(c)                       # raw / van't Hoff / fit
 fig, ax   = plots.plot_multi(m.global_fit())
 fig, axes = plots.plot_concentration(m.conc_dependency())</code></pre>
-      </section>
-
-      <!-- ──────────────── MODEL ──────────────── -->
-      <section id="model">
-        <h2>3. Two-state model</h2>
-        <p>The observed signal is a mix of the folded and unfolded baselines, weighted by the folded fraction θ(T):</p>
-        <div class="formula">
-          A(T) = (m<sub>1</sub>·T + b<sub>1</sub>)·θ + (m<sub>2</sub>·T + b<sub>2</sub>)·(1 − θ)<br>
-          ΔG = ΔH − T·ΔS,    K = exp(−ΔG / RT)<br>
-          θ = K / (1 + K) &nbsp;&nbsp;&nbsp;&nbsp;<span class="text-muted">(monomer)</span><br>
-          θ = (s − 1) / (s + 1),  s = √(1 + 2·C<sub>T</sub>·K) &nbsp;&nbsp;&nbsp;&nbsp;<span class="text-muted">(heterodimer)</span><br>
-          θ = (s − 1) / (s + 1),  s = √(1 + 8·C<sub>T</sub>·K) &nbsp;&nbsp;&nbsp;&nbsp;<span class="text-muted">(homodimer)</span><br>
-          T<sub>m</sub> = ΔH / (ΔS + R·ln(C<sub>T</sub>/f)),  f = 4 (hetero), 1 (homo);  T<sub>m</sub> = ΔH / ΔS (monomer)
-        </div>
-        <p>ΔH, ΔS and ΔG refer to <strong>folding</strong>, so ΔH and ΔS are negative for a stable duplex. C<sub>T</sub> is the total strand concentration: 2 × the per-strand concentration for a heterodimer, 1 × for a homodimer.</p>
-        <p>Unequal strands (heterodimer, strands A and B): C<sub>T</sub> = A + B, θ is the fraction of the limiting strand in the duplex, and</p>
-        <div class="formula">
-          T<sub>m</sub> = ΔH / (ΔS + R·ln c<sub>eff</sub>),  c<sub>eff</sub> = max(A, B) − min(A, B) / 2
-        </div>
-        <p>With equal strands c<sub>eff</sub> = C<sub>T</sub>/4, which recovers the formula above. The concentration series regresses 1/T<sub>m</sub> against ln c<sub>eff</sub>.</p>
-        <p>Units: ΔH in kcal/mol, ΔS in kcal/(mol·K), ΔG in kcal/mol at 37 °C. Tm is reported in °C; the model works in K (<code>T_K = T_C + 273.15</code>).</p>
       </section>
 
       <footer class="mt-12 pt-6 border-t border-border text-xs text-muted">

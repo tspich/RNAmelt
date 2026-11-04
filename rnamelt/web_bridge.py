@@ -16,8 +16,10 @@ Params dict (JS → Python):
     struct_type      : "heterodimer" | "homodimer" | "monomer"
     column           : signal column name, or "__multi__" / "__concentration__"
     oligo            : per-strand µM, or [A, B] for a heterodimer whose
-                       strands are not in equal amounts (single-column mode)
-    oligo_multi      : {column: µM or [A, B], ...}  (multi / concentration modes)
+                       strands are not in equal amounts (single-column mode).
+                       Required for dimers, optional (null) for a monomer
+    oligo_multi      : {column: µM, [A, B] or null (monomer), ...}
+                       (multi / concentration modes)
     fold_low_T       : °C, outer edge of the folded baseline window
     fold_high_T      : °C, inner edge of the folded baseline window
     unf_low_T        : °C, inner edge of the unfolded baseline window
@@ -31,7 +33,7 @@ Missing or null values keep the API defaults:
     vh          : {border}                      → SingleCurve(vh=...)
     fit_init    : {dH_init, dS_init, lin_init}  → SingleCurve(fit_init=...),
                   dH in kcal/mol, dS in kcal/(mol·K)
-    bounds_mode : "physical" | "loose" | "positive" | "unbounded"
+    bounds_mode : "unbounded" | "loose" | "positive"
     strategy    : "single" | "multistart"  (single-curve and concentration
                   fits; the global fit is always one fit)
 
@@ -177,7 +179,7 @@ def auto_baseline_windows(df: pd.DataFrame,
             # lets the curve be built before the user has entered C_T.
             curve = _build_curve(T_all, S, no_windows, name=column,
                                  oligoC=_DETECT_OLIGO)
-        fl, fh, ul, uh = curve.window_temps
+        fl, fh, ul, uh = curve.fold_low_T, curve.fold_high_T, curve.unf_low_T, curve.unf_high_T
         out = {
             "ok":          True,
             "column":      column,
@@ -240,6 +242,12 @@ def _fit_payload(fit, T_used, signal_used) -> dict | None:
     }
 
 
+def _window_list(curve: SingleCurve) -> list:
+    """[fold_low_T, fold_high_T, unf_low_T, unf_high_T] of a curve (°C)."""
+    return [float(curve.fold_low_T), float(curve.fold_high_T),
+            float(curve.unf_low_T), float(curve.unf_high_T)]
+
+
 # ── multi (shared ΔH joint fit) ──────────────────────────────────────────────
 
 def _run_multi(df: pd.DataFrame, params: Mapping[str, Any]) -> dict:
@@ -255,11 +263,13 @@ def _run_multi(df: pd.DataFrame, params: Mapping[str, Any]) -> dict:
     # ship each curve's own T_used alongside its fit so the JS can still
     # draw the fit against the right x-values.
     T_used_ref = gf.curves[0].T_used
+    windows = {c.name: _window_list(c) for c in curves}
 
     columns = []
     for c in gf.curves:
         columns.append({
             "name":       c.name,
+            "baseline_windows": windows.get(c.name),
             "oligoC":     c.oligoC,
             "oligoC_B":   c.oligoC_B,
             "c0":         c.c0,
@@ -314,10 +324,12 @@ def _run_concentration(df: pd.DataFrame, params: Mapping[str, Any]) -> dict:
     T_used_ref = (cdr.per_curve[0].T_used if cdr.per_curve
                   else curves[0].windowed_data()[0])
 
+    windows = {c.name: _window_list(c) for c in curves}
     per_curve = []
     for c in cdr.per_curve:
         per_curve.append({
             "name":       c.name,
+            "baseline_windows": windows.get(c.name),
             "oligoC":     c.oligoC,
             "oligoC_B":   c.oligoC_B,
             "c0":         c.c0,
@@ -422,10 +434,10 @@ def _extract_column(df: pd.DataFrame, column: str) -> tuple[np.ndarray,
 
 
 def _get_oligo(params: Mapping[str, Any]):
-    """The single-mode concentration as sent (µM or [A, B]); SingleCurve
-    validates it."""
+    """The single-mode concentration as sent (µM, [A, B], or None for a
+    monomer). SingleCurve validates it."""
     v = params.get("oligo")
-    if v is None:
+    if v is None and params.get("struct_type", "heterodimer") != "monomer":
         raise ValueError(
             "params['oligo'] is required in single-column mode "
             "(enter C_T µM in the sidebar)"

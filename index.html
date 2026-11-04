@@ -169,6 +169,16 @@ tailwind.config = {
   .multi-pill .pill-badge { font-size:10px; color:var(--muted); font-family:'DM Mono',monospace; }
   #multiCTGrid:not(.unequal) .multi-ct-b { display:none; }
 
+  /* Sample-information dialog, shown after a file is loaded. */
+  #sampleDialog { border:none; border-radius:12px; padding:0; width:min(560px, calc(100vw - 32px));
+                  max-height:calc(100vh - 48px); box-shadow:0 20px 60px rgba(0,0,0,.25); }
+  #sampleDialog::backdrop { background:rgba(20,20,20,.35); }
+  #sdTable td, #sdTable th { padding:4px 6px; }
+  #sdTable input { width:90px; padding:3px 6px; font-size:12px; text-align:right;
+                   border:1px solid var(--border); border-radius:4px; }
+  #sdTable input.sd-missing { border-color:var(--accent2); background:#fdf2f1; }
+  #sdTable:not(.unequal) .sd-b { display:none; }
+
   @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:.3} }
   .pulse { animation:pulse 1s infinite; }
   .pulse-fast { animation:pulse .7s infinite; }
@@ -234,11 +244,11 @@ tailwind.config = {
       <input type="checkbox" id="unequalCT"> Unequal strand concentrations
     </label>
     <div id="singleCTBlock">
-      <label class="text-xs font-medium block mb-1"><span id="ctALabel">Oligo C<sub>T</sub></span> <span class="font-mono font-normal text-muted">µM · required</span></label>
-      <input type="number" id="CT" class="sb-input" step="0.1" min="0" placeholder="enter µM">
+      <label class="text-xs font-medium block mb-1"><span id="ctALabel">Oligo C<sub>T</sub></span> <span id="ctReqNote" class="font-mono font-normal text-muted">µM · required</span></label>
+      <input type="number" id="CT" class="sb-input" step="any" min="0" placeholder="enter µM">
       <div id="ctBRow" class="mt-2" style="display:none">
         <label class="text-xs font-medium block mb-1">Strand B <span class="font-mono font-normal text-muted">µM</span></label>
-        <input type="number" id="CT_B" class="sb-input" step="0.1" min="0" placeholder="enter µM">
+        <input type="number" id="CT_B" class="sb-input" step="any" min="0" placeholder="enter µM">
       </div>
     </div>
     <div id="multiCTBlock" style="display:none">
@@ -271,19 +281,19 @@ tailwind.config = {
     <div class="grid grid-cols-2 gap-2 mb-2">
       <div data-bl-role="outer">
         <label class="text-xs font-medium block mb-1">fold<sub>lo</sub></label>
-        <input type="number" id="fold_low_T" class="sb-input" step="0.1" placeholder="auto">
+        <input type="number" id="fold_low_T" class="sb-input" step="any" placeholder="auto">
       </div>
       <div data-bl-role="inner">
         <label class="text-xs font-medium block mb-1">fold<sub>hi</sub></label>
-        <input type="number" id="fold_high_T" class="sb-input" step="0.1" placeholder="auto">
+        <input type="number" id="fold_high_T" class="sb-input" step="any" placeholder="auto">
       </div>
       <div data-bl-role="inner">
         <label class="text-xs font-medium block mb-1">unf<sub>lo</sub></label>
-        <input type="number" id="unf_low_T" class="sb-input" step="0.1" placeholder="auto">
+        <input type="number" id="unf_low_T" class="sb-input" step="any" placeholder="auto">
       </div>
       <div data-bl-role="outer">
         <label class="text-xs font-medium block mb-1">unf<sub>hi</sub></label>
-        <input type="number" id="unf_high_T" class="sb-input" step="0.1" placeholder="auto">
+        <input type="number" id="unf_high_T" class="sb-input" step="any" placeholder="auto">
       </div>
     </div>
     <button id="autoBaselinesBtn"
@@ -327,9 +337,8 @@ tailwind.config = {
         <div>
           <label class="text-xs font-medium block mb-1" for="advBoundsMode">Baseline slopes</label>
           <select id="advBoundsMode" class="sb-input adv-input"
-            title="physical: |slopes| capped from the data · loose: folded slope ≥ 0 · positive: both ≥ 0 · unbounded: free">
+            title="unbounded: free · loose: folded slope ≥ 0 · positive: both ≥ 0">
             <option value="">default</option>
-            <option value="physical">physical</option>
             <option value="loose">loose</option>
             <option value="positive">positive</option>
             <option value="unbounded">unbounded</option>
@@ -338,7 +347,7 @@ tailwind.config = {
         <div>
           <label class="text-xs font-medium block mb-1" for="advStrategy">Fit strategy</label>
           <select id="advStrategy" class="sb-input adv-input"
-            title="multistart: one fit per ΔH seed, lowest residual wins (slower). Not used by the multi (shared ΔH) fit.">
+            title="multistart: one fit per ΔH seed, lowest residual wins (slower). Not used by the global fit.">
             <option value="">default</option>
             <option value="single">single</option>
             <option value="multistart">multistart</option>
@@ -384,12 +393,20 @@ tailwind.config = {
       <h1 class="text-xl font-semibold tracking-tight mb-1">RNA Melting Analysis</h1>
       <p class="text-sm text-muted">Two-state model thermodynamics</p>
     </div>
-    <a href="help.html" target="_blank" rel="noopener"
-       class="shrink-0 mt-1 inline-flex items-center gap-1.5 text-xs font-mono text-muted hover:text-accent transition"
-       title="Open the help page in a new tab">
-      <span class="inline-flex items-center justify-center w-4 h-4 rounded-full border border-current text-[10px] font-semibold">?</span>
-      Help
-    </a>
+    <div class="shrink-0 mt-1 flex items-center gap-4">
+      <button id="exampleBtn" type="button" disabled
+         class="inline-flex items-center gap-1.5 text-xs font-mono text-muted hover:text-accent transition disabled:opacity-40 disabled:cursor-not-allowed"
+         title="Load MeltR's simulated heteroduplex (nine curves) to try the application">
+        <span class="inline-flex items-center justify-center w-4 h-4 rounded-full border border-current text-[10px] font-semibold">▸</span>
+        Example data
+      </button>
+      <a href="help.html" target="_blank" rel="noopener"
+         class="inline-flex items-center gap-1.5 text-xs font-mono text-muted hover:text-accent transition"
+         title="Open the help page in a new tab">
+        <span class="inline-flex items-center justify-center w-4 h-4 rounded-full border border-current text-[10px] font-semibold">?</span>
+        Help
+      </a>
+    </div>
   </div>
 
   <!-- Banners -->
@@ -401,6 +418,50 @@ tailwind.config = {
   <div id="warnBanner"    class="hidden mb-4 px-4 py-3 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 text-sm"></div>
   <div id="infoBanner"    class="hidden mb-4 px-4 py-3 rounded-lg bg-green-50 border border-green-200 text-green-800 text-sm"></div>
 
+  <!-- Sample information, asked once after a file is loaded -->
+  <dialog id="sampleDialog">
+    <form method="dialog" id="sdForm" class="flex flex-col" style="max-height:calc(100vh - 48px)">
+      <div class="px-5 pt-4 pb-3 border-b border-border">
+        <div class="font-semibold text-base">Sample information</div>
+        <div class="text-xs text-muted mt-1" id="sdFileInfo"></div>
+      </div>
+      <div class="px-5 py-3 overflow-y-auto">
+        <div class="text-xs font-medium mb-1.5">Structure type</div>
+        <div class="flex gap-1.5 mb-3">
+          <div class="radio-pill flex-1"><input type="radio" name="sdStruct" id="sdMono" value="monomer"><label for="sdMono">Monomer</label></div>
+          <div class="radio-pill flex-1"><input type="radio" name="sdStruct" id="sdHomo" value="homodimer"><label for="sdHomo">Homodimer</label></div>
+          <div class="radio-pill flex-1"><input type="radio" name="sdStruct" id="sdHete" value="heterodimer"><label for="sdHete">Heterodimer</label></div>
+        </div>
+        <label id="sdUnequalRow" class="flex items-center gap-2 text-xs mb-3 cursor-pointer">
+          <input type="checkbox" id="sdUnequal"> Unequal strand concentrations (strand A and strand B)
+        </label>
+        <div class="text-xs mb-2" id="sdCTNote"></div>
+        <div class="flex items-center gap-2 mb-2 text-xs">
+          <span>Same for all:</span>
+          <input type="number" id="sdAll" step="any" min="0" placeholder="µM"
+            class="w-24 px-2 py-1 border border-border rounded text-right">
+          <input type="number" id="sdAllB" step="any" min="0" placeholder="B, µM"
+            class="sd-all-b w-24 px-2 py-1 border border-border rounded text-right">
+          <button type="button" id="sdApplyAll"
+            class="px-2 py-1 rounded border border-border font-semibold hover:bg-gray-50">Apply</button>
+        </div>
+        <table id="sdTable" class="w-full text-xs">
+          <thead><tr class="text-left text-muted">
+            <th>Curve</th><th class="text-right">C<sub>T</sub> (µM)</th><th class="sd-b text-right">Strand B (µM)</th>
+          </tr></thead>
+          <tbody id="sdBody"></tbody>
+        </table>
+        <div id="sdError" class="hidden mt-2 text-xs text-red-700"></div>
+      </div>
+      <div class="px-5 py-3 border-t border-border flex justify-end gap-2">
+        <button type="button" id="sdLater"
+          class="px-3 py-1.5 rounded-lg border border-border text-xs font-semibold hover:bg-gray-50">Later</button>
+        <button type="submit" id="sdOk"
+          class="px-3 py-1.5 rounded-lg bg-accent text-white text-xs font-semibold hover:opacity-90">Analyse</button>
+      </div>
+    </form>
+  </dialog>
+
   <!-- Upload -->
   <div id="uploadSection">
     <div id="uploadZone"
@@ -409,6 +470,7 @@ tailwind.config = {
       <div class="font-semibold text-base mb-2">Drop your melting data CSV</div>
       <div class="text-sm text-muted">
         Column 0 = temperature (°C) · Columns 1+ = signal<br>
+        Samples on another temperature grid: a new <code>temperature</code> column, then those samples<br>
         <strong class="text-accent font-medium">Data never leaves your browser</strong>
       </div>
     </div>
@@ -475,10 +537,10 @@ tailwind.config = {
             <th>ΔH fit (kcal/mol)</th>
             <th>ΔS fit (cal/mol·K)</th>
             <th>ΔG₃₇ fit (kcal/mol)</th>
-            <th>Tₘ multi (°C)</th>
-            <th>ΔH multi (kcal/mol)</th>
-            <th>ΔS multi (cal/mol·K)</th>
-            <th>ΔG₃₇ multi (kcal/mol)</th>
+            <th>Tₘ global (°C)</th>
+            <th>ΔH global (kcal/mol)</th>
+            <th>ΔS global (cal/mol·K)</th>
+            <th>ΔG₃₇ global (kcal/mol)</th>
             <th></th>
           </tr></thead>
           <tbody id="colResultsBody"></tbody>
@@ -625,9 +687,28 @@ function enableUpload() {
     loadFile(e.dataTransfer.files[0]);
   });
   document.getElementById('fileInput').addEventListener('change', e => loadFile(e.target.files[0]));
+  const ex = document.getElementById('exampleBtn');
+  ex.disabled = false;
+  ex.addEventListener('click', loadExample);
 }
 
-async function loadFile(file) {
+// Example data: MeltR's simulated heteroduplex (examples/, written by
+// scripts/make_example_data.py). Loaded through loadFile like an upload, with
+// the structure type and concentrations pre-filled in the sample dialog.
+const EXAMPLE = 'examples/meltr_DS2_heteroduplex';
+async function loadExample() {
+  try {
+    const [csv, meta] = await Promise.all([
+      fetch(EXAMPLE + '.csv', { cache: 'no-store' }),
+      fetch(EXAMPLE + '.json', { cache: 'no-store' }),
+    ]);
+    if (!csv.ok || !meta.ok) throw new Error(`cannot fetch ${EXAMPLE}.csv / .json`);
+    const file = new File([await csv.text()], EXAMPLE.split('/').pop() + '.csv', { type: 'text/csv' });
+    await loadFile(file, await meta.json());
+  } catch(e) { showError('Error loading the example data: ' + e.message); console.error(e); }
+}
+
+async function loadFile(file, preset = null) {
   if (!file || !file.name.endsWith('.csv')) { showError('Please upload a .csv file.'); return; }
   hideError(); showRunning('Reading & cleaning CSV…');
   const text = await file.text();
@@ -652,7 +733,7 @@ json.dumps({'rows':int(_df_global.shape[0]),'cols':int(_df_global.shape[1]),
     const sel = document.getElementById('colSelect');
     const cols = info.sig_cols;
     const extraOpts = cols.length > 1
-      ? `<option value="__multi__">multi (shared ΔH fit)</option>`
+      ? `<option value="__multi__">global fit (shared ΔH, ΔS)</option>`
       + `<option value="__concentration__">concentration series (1/Tm vs ln C_T)</option>`
       : '';
     sel.innerHTML = cols.map(c=>`<option value="${c}">${c}</option>`).join('') + extraOpts;
@@ -673,8 +754,101 @@ json.dumps({'rows':int(_df_global.shape[0]),'cols':int(_df_global.shape[1]),
     // First visit to a curve: detect its baseline windows.
     await ensureWindows([activeCol]);
     applyColParams(colParams[activeCol] || defaultColParams());
-    await runAnalysis();
+    // Example data: structure type and concentrations pre-filled.
+    if (preset) {
+      document.querySelector(`input[name="structType"][value="${preset.struct_type}"]`).checked = true;
+      applyStructCT();
+      for (const [col, ct] of Object.entries(preset.oligo_uM_per_strand || {})) {
+        colParams[col] = colParams[col] || defaultColParams();
+        colParams[col].CT = String(ct);
+      }
+      applyColParams(colParams[activeCol]);
+      _syncPillsFromColParams();
+    }
+    // Ask for the structure type and the concentrations before the first
+    // run, instead of failing on the missing C_T.
+    if (await askSampleInfo(cols, file.name)) await runAnalysis();
+    else showInfo('Enter the concentrations in the sidebar, then press Run.');
   } catch(e) { hideRunning(); showError('Error loading file: '+e.message); console.error(e); }
+}
+
+// ── Sample-information dialog ─────────────────────────────────────────────────
+// Structure type and per-curve C_T, asked once after a file is loaded.
+// Resolves true on "Analyse" (values written to the sidebar and colParams),
+// false on "Later" or Esc (nothing changed).
+function askSampleInfo(cols, fileName) {
+  const dlg   = document.getElementById('sampleDialog');
+  const body  = document.getElementById('sdBody');
+  const err   = document.getElementById('sdError');
+  const struct = () => document.querySelector('input[name="sdStruct"]:checked').value;
+  const unequal = () => struct() === 'heterodimer' && document.getElementById('sdUnequal').checked;
+
+  document.getElementById('sdFileInfo').textContent =
+    `${fileName} · ${cols.length} curve${cols.length > 1 ? 's' : ''}`;
+  const cur = document.querySelector('input[name="structType"]:checked')?.value || 'heterodimer';
+  document.querySelector(`input[name="sdStruct"][value="${cur}"]`).checked = true;
+  document.getElementById('sdUnequal').checked = document.getElementById('unequalCT').checked;
+  const esc = s => String(s).replace(/[&<>"]/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[ch]));
+  body.innerHTML = cols.map((c, i) => `
+    <tr><td class="font-mono" title="${esc(c)}">${esc(c)}</td>
+      <td class="text-right"><input type="number" step="any" min="0" class="sd-a" data-i="${i}"
+        value="${esc(colParams[c]?.CT ?? '')}" placeholder="µM"></td>
+      <td class="sd-b text-right"><input type="number" step="any" min="0" class="sd-bv" data-i="${i}"
+        value="${esc(colParams[c]?.CT_B ?? '')}" placeholder="µM"></td></tr>`).join('');
+  err.classList.add('hidden');
+
+  const refresh = () => {
+    const mono = struct() === 'monomer';
+    document.getElementById('sdUnequalRow').style.display = struct() === 'heterodimer' ? '' : 'none';
+    document.getElementById('sdTable').classList.toggle('unequal', unequal());
+    document.getElementById('sdAllB').style.display = unequal() ? '' : 'none';
+    document.getElementById('sdCTNote').textContent = mono
+      ? 'Concentrations are optional for a monomer: its Tm does not depend on them.'
+      : 'Per-strand concentration of each curve, required for a dimer.'
+        + (unequal() ? ' A blank strand B means equal strands.' : '');
+    body.querySelectorAll('.sd-a').forEach(el => el.classList.remove('sd-missing'));
+    err.classList.add('hidden');
+  };
+  refresh();
+  document.querySelectorAll('input[name="sdStruct"]').forEach(el => el.onchange = refresh);
+  document.getElementById('sdUnequal').onchange = refresh;
+  document.getElementById('sdApplyAll').onclick = () => {
+    const a = document.getElementById('sdAll').value, b = document.getElementById('sdAllB').value;
+    if (a !== '') body.querySelectorAll('.sd-a').forEach(el => { el.value = a; });
+    if (b !== '' && unequal()) body.querySelectorAll('.sd-bv').forEach(el => { el.value = b; });
+    refresh();
+  };
+
+  return new Promise(resolve => {
+    const finish = ok => { dlg.close(); resolve(ok); };
+    document.getElementById('sdLater').onclick = () => finish(false);
+    dlg.oncancel = e => { e.preventDefault(); finish(false); };
+    document.getElementById('sdForm').onsubmit = e => {
+      e.preventDefault();
+      const aEls = [...body.querySelectorAll('.sd-a')];
+      const bad = struct() === 'monomer' ? [] : aEls.filter(el => !(parseFloat(el.value) > 0));
+      aEls.forEach(el => el.classList.toggle('sd-missing', bad.includes(el)));
+      if (bad.length) {
+        err.textContent = `Enter a positive concentration for ${bad.length} curve${bad.length > 1 ? 's' : ''}, or press Later.`;
+        err.classList.remove('hidden');
+        bad[0].focus();
+        return;
+      }
+      // Write back: structure type, unequal strands, and each curve's C_T.
+      document.querySelector(`input[name="structType"][value="${struct()}"]`).checked = true;
+      document.getElementById('unequalCT').checked = unequal();
+      cols.forEach((c, i) => {
+        colParams[c] = colParams[c] || defaultColParams();
+        colParams[c].CT   = aEls[i].value;
+        colParams[c].CT_B = unequal() ? body.querySelector(`.sd-bv[data-i="${i}"]`).value : '';
+      });
+      applyStructCT(); applyUnequalCT();
+      applyColParams(colParams[activeCol]);
+      _syncPillsFromColParams();
+      finish(true);
+    };
+    dlg.showModal();
+  });
 }
 
 // ── Run ───────────────────────────────────────────────────────────────────────
@@ -698,6 +872,16 @@ function applyUnequalCT() {
   document.getElementById('ctALabel').innerHTML = on ? 'Strand A' : 'Oligo C<sub>T</sub>';
   document.getElementById('multiCTGrid').classList.toggle('unequal', on);
 }
+// Monomer: C_T is optional (its Tm does not depend on concentration).
+function applyStructCT() {
+  const mono = document.querySelector('input[name="structType"]:checked')?.value === 'monomer';
+  document.getElementById('ctReqNote').textContent = mono ? 'µM · optional for monomers' : 'µM · required';
+  document.getElementById('CT').placeholder = mono ? 'optional' : 'enter µM';
+}
+document.querySelectorAll('input[name="structType"]').forEach(el =>
+  el.addEventListener('change', applyStructCT));
+applyStructCT();
+
 document.getElementById('unequalCT').addEventListener('change', () => {
   applyUnequalCT();
   if (dfLoaded) runAnalysis();
@@ -945,8 +1129,8 @@ function buildMultiCTInputs(cols) {
   grid.innerHTML = cols.map(c => `
     <div class="multi-pill" data-col="${c}">
       <div class="pill-name" title="${c}">${c}</div>
-      <input type="number" class="multi-ct pill-ct" data-col="${c}" data-key="CT" step="0.1" min="0" placeholder="µM">
-      <input type="number" class="multi-ct-b pill-ct" data-col="${c}" data-key="CT_B" step="0.1" min="0" placeholder="B" title="strand B (µM)">
+      <input type="number" class="multi-ct pill-ct" data-col="${c}" data-key="CT" step="any" min="0" placeholder="µM">
+      <input type="number" class="multi-ct-b pill-ct" data-col="${c}" data-key="CT_B" step="any" min="0" placeholder="B" title="strand B (µM)">
       <div class="pill-badge">µM</div>
     </div>
   `).join('');
@@ -991,6 +1175,10 @@ async function _onMultiPillClick(col) {
   applyColParams(colParams[col] || defaultColParams());
   activeCol = col;
   _highlightMultiPill(col);
+  // Highlight that curve and show its windows (no new analysis).
+  if (lastResult && !lastResult.error && (lastResult.is_multi || lastResult.is_concentration)) {
+    renderResults(lastResult);
+  }
 }
 
 function updateCTBlocks() {
@@ -1250,43 +1438,63 @@ function renderResults(r) {
 
 const multiPalette = ['#56B4E9','#E69F00','#009E73','#CC79A7','#0072B2','#D55E00','#F0E442','#999999'];
 
+// Per-curve plots (global fit, concentration series): the curve being
+// edited (activeCol, the highlighted pill) is drawn bold, the others faded.
+function curveStyle(name, color) {
+  const faded = activeCol && activeCol !== name;
+  return {color: faded ? color + '40' : color, width: faded ? 1.5 : 3};
+}
+// Show the windows of the curve being edited: the fit window always, and the
+// two baseline windows when `bands` (concentration series; the global fit
+// uses only the fit window).
+function showCurveWindows(items, bands) {
+  const c = items.find(x => x.name === activeCol) || items[0];
+  const w = c?.baseline_windows;
+  if (!Array.isArray(w) || w.length !== 4) return;
+  meltRange.low = w[0]; meltRange.high = w[3];
+  if (bands) { baselineWindows.fold = [w[0], w[1]]; baselineWindows.unf = [w[2], w[3]]; }
+}
+const legendNoExtras = {display: true, labels: {boxWidth: 30, boxHeight: 0, font: {size: 10},
+  filter: (item, data) => !data.datasets[item.datasetIndex].hideInLegend}};
+
 function renderMultiResults(r) {
   const meltSets = [];
   r.columns.forEach((c, i) => {
-    const color = multiPalette[i % multiPalette.length];
+    const st = curveStyle(c.name, multiPalette[i % multiPalette.length]);
+    const T = Array.isArray(c.T_used) && c.T_used.length ? c.T_used : r.T_used;
     meltSets.push({
       label: c.name,
       data: zip(r.T_all, c.signal_all),
-      borderColor: color,
-      borderWidth: 3,
+      borderColor: st.color,
+      borderWidth: st.width,
       pointRadius: 0, showLine: true, tension: 0,
     });
     const [m1,b1] = c.base_b_f, [m2,b2] = c.base_ub_f;
-    const n = r.T_used.length, q = Math.floor(n / 4);
+    const n = T.length, q = Math.floor(n / 4);
     // order:-2 — see chartMelt single-mode comment.
-    const blOpts = {borderWidth:1.5, borderDash:[4,3], pointRadius:0, showLine:true, tension:0, order:-2};
+    const blOpts = {borderWidth:1.5, borderDash:[4,3], pointRadius:0, showLine:true, tension:0, order:-2, hideInLegend:true};
     meltSets.push(
-      {label:`${c.name} folded bl.`, data:r.T_used.slice(0,q).map(t=>({x:t,y:m1*t+b1})), borderColor:color, ...blOpts},
-      {label:`${c.name} unfolded bl.`, data:r.T_used.slice(n-q).map(t=>({x:t,y:m2*t+b2})), borderColor:color, ...blOpts},
+      {label:`${c.name} folded bl.`, data:T.slice(0,q).map(t=>({x:t,y:m1*t+b1})), borderColor:st.color, ...blOpts},
+      {label:`${c.name} unfolded bl.`, data:T.slice(n-q).map(t=>({x:t,y:m2*t+b2})), borderColor:st.color, ...blOpts},
     );
     if (Array.isArray(c.fit) && c.fit.length) {
       meltSets.push({
         label: `${c.name} fit`,
-        data: r.T_used.map((t, j) => ({x: t, y: c.fit[j]})),
-        borderColor: color,
-        borderWidth: 2.5,
+        data: T.map((t, j) => ({x: t, y: c.fit[j]})),
+        borderColor: st.color,
+        borderWidth: st.width * 0.8,
         borderDash: [2, 2],
         pointRadius: 0, showLine: true, spanGaps: true, tension: 0, order: -1,
+        hideInLegend: true,
       });
     }
   });
   meltRange.low  = r.T_used[0];
   meltRange.high = r.T_used[r.T_used.length - 1];
+  showCurveWindows(r.columns, false);
   rebuildChart('chartMelt', {
     type: 'scatter', data: {datasets: meltSets},
-    options: scatterOpts('Temperature (°C)', 'Signal',
-      {plugins:{legend:{display:true,labels:{boxWidth:30,boxHeight:0,font:{size:10}}}}}
-    ),
+    options: scatterOpts('Temperature (°C)', 'Signal', {plugins:{legend: legendNoExtras}}),
     plugins: [analysisRangePlugin()],
   });
 
@@ -1295,11 +1503,11 @@ function renderMultiResults(r) {
 
   const fmt = (v, d=2) => (v == null || isNaN(v)) ? '—' : (+v).toFixed(d);
   let html = '';
-  html += card('ΔH° (multi fit)', fmt(r.dH), seText(r.SE_dH, 'kcal/mol'), 'kcal/mol');
-  html += card('ΔS° (multi fit)', fmt(r.dS * 1000, 1), seText(r.SE_dS, 'cal/(mol·K)', 1000, 1), 'cal/(mol·K)');
-  html += card('ΔG°₃₇ (multi fit)', fmt(r.dG), seText(r.SE_dG, 'kcal/mol'), 'kcal/mol');
+  html += card('ΔH° (global fit)', fmt(r.dH), seText(r.SE_dH, 'kcal/mol'), 'kcal/mol');
+  html += card('ΔS° (global fit)', fmt(r.dS * 1000, 1), seText(r.SE_dS, 'cal/(mol·K)', 1000, 1), 'cal/(mol·K)');
+  html += card('ΔG°₃₇ (global fit)', fmt(r.dG), seText(r.SE_dG, 'kcal/mol'), 'kcal/mol');
   html += card('n columns', r.columns.length, null, '');
-  if (r.converged === false) html += convergenceNoteHtml('the multi fit');
+  if (r.converged === false) html += convergenceNoteHtml('the global fit');
   html += seNoteHtml(r.SE_note);
   html += seedNoteHtml(r.seed);
   document.getElementById('resultsGrid').innerHTML = html;
@@ -1328,39 +1536,36 @@ function renderConcentrationResults(r) {
     fit: {label: 'Tₘ fit', color: '#D55E00'},
   };
 
-  // ── Melting curves per column (raw + Tm marker) ───────────────────────
+  // ── Melting curves per column, with the raw Tm as a point on the curve ──
   const meltSets = [];
   r.per_curve.forEach((c, i) => {
-    const color = multiPalette[i % multiPalette.length];
+    const st = curveStyle(c.name, multiPalette[i % multiPalette.length]);
     meltSets.push({
       label: `${c.name} · ${c.oligoC}${c.oligoC_B != null ? ' / ' + c.oligoC_B : ''} µM`,
       data: zip(r.T_all, c.signal_all),
-      borderColor: color,
-      borderWidth: 3,
+      borderColor: st.color,
+      borderWidth: st.width,
       pointRadius: 0, showLine: true, tension: 0,
     });
-    // Tm marker — vertical from min to max signal at TmRaw
-    const ys = c.signal_all.filter(v => v != null && !isNaN(v));
-    if (ys.length && c.TmRaw != null) {
-      const yMin = Math.min(...ys), yMax = Math.max(...ys);
+    // Raw Tm: where the data cross the mean baseline, i.e. on the curve.
+    const pts = zip(r.T_all, c.signal_all);
+    if (c.TmRaw != null && pts.length > 1) {
       meltSets.push({
         label: `${c.name} Tm`,
-        data: [{x: c.TmRaw, y: yMin}, {x: c.TmRaw, y: yMax}],
-        borderColor: color,
-        borderWidth: 1.5,
-        borderDash: [3, 3],
-        pointRadius: 0, showLine: true, order: -1,
+        data: [{x: c.TmRaw, y: interp(c.TmRaw, pts.map(p => p.x), pts.map(p => p.y))}],
+        borderColor: st.color, backgroundColor: st.color,
+        pointRadius: activeCol === c.name ? 5 : 3.5, showLine: false, order: -1,
+        hideInLegend: true,
       });
     }
   });
   meltRange.low  = r.T_used[0];
   meltRange.high = r.T_used[r.T_used.length - 1];
+  showCurveWindows(r.per_curve, true);
   rebuildChart('chartMelt', {
     type: 'scatter', data: {datasets: meltSets},
-    options: scatterOpts('Temperature (°C)', 'Signal',
-      {plugins:{legend:{display:true,labels:{boxWidth:30,boxHeight:0,font:{size:10}}}}}
-    ),
-    plugins: [analysisRangePlugin()],
+    options: scatterOpts('Temperature (°C)', 'Signal', {plugins:{legend: legendNoExtras}}),
+    plugins: [baselineWindowsPlugin(), analysisRangePlugin()],
   });
 
   // ── 1/Tm vs ln(C_T/f) regression on chartAlpha ───────────────────────
@@ -1620,8 +1825,8 @@ document.getElementById('downloadBtn').addEventListener('click',()=>{
     'Tm_raw_C',
     'Tm_vH_C', 'dH_vH_kcal_mol', 'dS_vH_cal_molK', 'dG37_vH_kcal_mol',
     'Tm_fit_C', 'dH_fit_kcal_mol', 'dS_fit_cal_molK', 'dG37_fit_kcal_mol',
-    'Tm_multi_C', 'dH_multi_kcal_mol', 'dS_multi_cal_molK', 'dG37_multi_kcal_mol',
-    'SE_dH_multi_kcal_mol', 'SE_dS_multi_cal_molK', 'SE_dG37_multi_kcal_mol',
+    'Tm_global_C', 'dH_global_kcal_mol', 'dS_global_cal_molK', 'dG37_global_kcal_mol',
+    'SE_dH_global_kcal_mol', 'SE_dS_global_cal_molK', 'SE_dG37_global_kcal_mol',
     'SE_Tm_fit_C', 'SE_dH_fit_kcal_mol', 'SE_dS_fit_cal_molK', 'SE_dG37_fit_kcal_mol',
   ];
   const cell = (v, scale=1) => (v == null || isNaN(v)) ? '' : (+v * scale).toString();
@@ -1715,7 +1920,7 @@ document.getElementById('downloadPlotsBtn').addEventListener('click', () => {
 
   let prefix = 'rna_melt';
   if (lastConcResult) prefix = 'rna_melt_concentration';
-  else if (lastResult?.is_multi) prefix = 'rna_melt_multi';
+  else if (lastResult?.is_multi) prefix = 'rna_melt_global';
   else if (lastResult?.name)     prefix = `rna_melt_${slug(lastResult.name)}`;
 
   const labels = {chartMelt: 'curve', chartAlpha: 'vant_hoff', chartDeriv: 'derivative'};
@@ -1902,9 +2107,11 @@ function collectParams() {
     column:          isMulti ? '__multi__' : isConc ? '__concentration__' : col,
     ...advancedParams(),
   };
-  // C_T is required — no silent fallback. Missing values become null and
-  // the bridge raises "params['oligo'] is required" so the user sees a
-  // clear "please enter µM" message.
+  // C_T is required for dimers — no silent fallback. Missing values become
+  // null and the bridge raises "params['oligo'] is required" so the user
+  // sees a clear "please enter µM" message. A monomer needs no C_T: in the
+  // multi-column modes every column is then sent, with null where empty.
+  const isMonomer = params.struct_type === 'monomer';
   // Unequal strands: [A, B] when B is filled in, otherwise equal strands.
   const unequal = document.getElementById('unequalCT').checked;
   const conc = (a, b) => (unequal && Number.isFinite(b) && b > 0) ? [a, b] : a;
@@ -1916,6 +2123,7 @@ function collectParams() {
       const v = parseFloat(el.value);
       const b = parseFloat(document.querySelector(`.multi-ct-b[data-col="${el.dataset.col}"]`)?.value);
       if (Number.isFinite(v) && v > 0) oligoMulti[el.dataset.col] = conc(v, b);
+      else if (isMonomer) oligoMulti[el.dataset.col] = null;
     });
     params.oligo_multi = oligoMulti;
     // Snapshot whatever's currently on the sidebar into the active pill's
@@ -2182,7 +2390,8 @@ function scatterOpts(xLabel,yLabel,extra={}){
   };
 }
 
-function zip(xs,ys){ return xs.map((x,i)=>({x,y:ys[i]})); }
+// Points with no reading (null: a curve measured on another temperature grid) are skipped.
+function zip(xs,ys){ return xs.map((x,i)=>({x,y:ys[i]})).filter(p => p.y != null && Number.isFinite(p.y)); }
 
 const meltRange = {low: null, high: null};
 // Filled in by renderResults from r.baseline_windows. Two [lo, hi] bands

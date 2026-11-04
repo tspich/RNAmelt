@@ -43,6 +43,9 @@ Issues = "https://github.com/tspich/RNAmelt/issues"
 
 [tool.hatch.build.targets.wheel]
 packages = ["rnamelt"]
+# Editable installs expose only the rnamelt package, not every top-level
+# file of the repository (variables.py, scripts, ...).
+dev-mode-exact = true
 # Local backup and experimental detectors: kept in the repository for the
 # scripts, not shipped.
 exclude = [

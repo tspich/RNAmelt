@@ -35,12 +35,12 @@ def _check_fit_status(res_lsq):
 # ── Settings ─────────────────────────────────────────────────────────────────
 # Every tunable default is a field of one of the frozen dataclasses below.
 # SingleCurve takes one per group (solver=, vh=, fit_init=, bounds=,
-# multistart=, raw=, windows=), as an instance or as a dict of overrides;
+# multistart=, windows=), as an instance or as a dict of overrides;
 # unknown keys and invalid values are rejected when the curve is built, and
 # None in an override keeps the current value.
 
 SEED_POLICIES = ("auto", "vh", "user", "fallback")
-BOUNDS_MODES = ("physical", "loose", "positive", "unbounded")
+BOUNDS_MODES = ("unbounded", "loose", "positive")
 
 # Options of SolverSettings forwarded as-is to least_squares().
 _SCIPY_LEAST_SQUARES_KEYS = (
@@ -149,12 +149,9 @@ class SolverSettings(_Settings):
 @dataclass(frozen=True)
 class VanHoffSettings(_Settings):
     """van't Hoff linearisation (ln K vs T_scale/T): points with folded
-    fraction outside [border, 1 − border] are excluded; t1_min / t1_max clip
-    the linearised x-axis (None = no clip)."""
+    fraction outside [border, 1 − border] are excluded."""
     _group = "vh"
     border: float = 0.15
-    t1_min: Optional[float] = None
-    t1_max: Optional[float] = None
     T_scale: float = 1000.0
 
     def __post_init__(self):
@@ -162,11 +159,6 @@ class VanHoffSettings(_Settings):
             raise ValueError(f"vh['border'] must be in [0, 0.5), got {self.border}")
         if _finite("vh", "T_scale", self.T_scale) <= 0:
             raise ValueError(f"vh['T_scale'] must be > 0, got {self.T_scale!r}")
-        for k in ("t1_min", "t1_max"):
-            if getattr(self, k) is not None:
-                self._set(k, _finite("vh", k, getattr(self, k)))
-        if self.t1_min is not None and self.t1_max is not None and not self.t1_min < self.t1_max:
-            raise ValueError(f"vh needs t1_min < t1_max, got {self.t1_min}, {self.t1_max}")
 
 
 @dataclass(frozen=True)
@@ -174,8 +166,8 @@ class FitInitSettings(_Settings):
     """Starting values of the nonlinear fit. ``seed_from`` picks the dH / dS
     starting values:
       "auto"     dH_init / dS_init if set, else the van't Hoff estimate if it
-                 lies inside dH_seed_range / dS_seed_range, else the fallback
-      "vh"       van't Hoff estimate (if in range), else the fallback
+                 lies inside the dH / dS fit bounds, else the fallback
+      "vh"       van't Hoff estimate (if inside the bounds), else the fallback
       "user"     dH_init / dS_init, both required
       "fallback" dH_fallback / dS_fallback (no van't Hoff is computed)
     ``lin_init`` points are averaged for the baseline-intercept seeds;
@@ -189,8 +181,6 @@ class FitInitSettings(_Settings):
     b2_init: Optional[tuple] = None
     dH_fallback: float = -80.0
     dS_fallback: float = -0.2
-    dH_seed_range: tuple = (-150.0, 0.0)
-    dS_seed_range: tuple = (-5.0, 0.0)
 
     def __post_init__(self):
         if self.seed_from not in SEED_POLICIES:
@@ -203,8 +193,6 @@ class FitInitSettings(_Settings):
                 self._set(k, _finite("fit_init", k, getattr(self, k)))
         for k in ("dH_fallback", "dS_fallback"):
             self._set(k, _finite("fit_init", k, getattr(self, k)))
-        for k in ("dH_seed_range", "dS_seed_range"):
-            self._set(k, _interval("fit_init", k, getattr(self, k)))
         self._set("lin_init", _positive_int("fit_init", "lin_init", self.lin_init))
         for k in ("b1_init", "b2_init"):
             v = getattr(self, k)
@@ -221,12 +209,14 @@ class FitInitSettings(_Settings):
         return self.seed_from == "vh" or (
             self.seed_from == "auto" and (self.dH_init is None or self.dS_init is None))
 
-    def seeds(self, vh_estimates=()) -> dict:
+    def seeds(self, vh_estimates=(), bounds=None) -> dict:
         """dH (kcal/mol) / dS (kcal/(mol·K)) starting values under seed_from,
         as {"dH", "dS", "dH_from", "dS_from"} with sources "user", "vh" or
         "fallback". ``vh_estimates`` are van't Hoff (dH, dS) pairs; those with
-        both values inside the seed ranges are used, through their median."""
-        (hlo, hhi), (slo, shi) = self.dH_seed_range, self.dS_seed_range
+        both values strictly inside the dH / dS fit bounds (``bounds``, a
+        BoundsSettings or override dict) are used, through their median."""
+        b = BoundsSettings.of(bounds)
+        (hlo, hhi), (slo, shi) = b.dH, b.dS
         vh_ok = [(h, s) for h, s in vh_estimates if hlo < h < hhi and slo < s < shi]
         seeds = {}
         for i, (key, user, fallback) in enumerate((("dH", self.dH_init, self.dH_fallback),
@@ -244,63 +234,36 @@ class FitInitSettings(_Settings):
 @dataclass(frozen=True)
 class BoundsSettings(_Settings):
     """Bounds of the nonlinear fit: dH (kcal/mol) and dS (kcal/(mol·K))
-    boxes; ``mode`` bounds the baseline slopes (see _fit_bounds) and
-    ``slope_cap_k`` sets the cap of "physical". A fit whose model Tm lies
-    more than ``Tm_margin`` °C outside the fitted window is reported as failed."""
+    boxes; ``mode`` bounds the baseline slopes (see _fit_bounds)."""
     _group = "bounds"
-    mode: str = "physical"
+    mode: str = "unbounded"
     dH: tuple = (-200.0, 0.0)
     dS: tuple = (-5.0, 0.0)
-    slope_cap_k: float = 5.0
-    Tm_margin: float = 3.0
 
     def __post_init__(self):
         if self.mode not in BOUNDS_MODES:
             raise ValueError(f"unknown bounds mode {self.mode!r}; valid: {list(BOUNDS_MODES)}")
         self._set("dH", _interval("bounds", "dH", self.dH))
         self._set("dS", _interval("bounds", "dS", self.dS))
-        if _finite("bounds", "slope_cap_k", self.slope_cap_k) <= 0:
-            raise ValueError(f"bounds['slope_cap_k'] must be > 0, got {self.slope_cap_k!r}")
-        if _finite("bounds", "Tm_margin", self.Tm_margin) < 0:
-            raise ValueError(f"bounds['Tm_margin'] must be >= 0, got {self.Tm_margin!r}")
 
 
 @dataclass(frozen=True)
 class MultistartSettings(_Settings):
-    """strategy="multistart": one fit per dH seed (plus fwhm_factors × the
-    FWHM-of-dS/dT estimate), dS seed = dH seed / seed_Tm_K. A result counts
-    only if it passes the Tm check and |dH| >= min_abs_dH; the lowest-RMS
-    such result wins."""
+    """strategy="multistart": one fit per dH seed, with the dS seed that puts
+    the seed's model Tm at the raw Tm of the curve (see SingleCurve.fit). Of
+    the fits that pass the Tm check, the lowest-RMS one wins."""
     _group = "multistart"
     dH_seeds: tuple = (-40.0, -80.0, -120.0, -160.0)
-    fwhm_factors: tuple = (1.0, 1.5)
-    seed_Tm_K: float = 350.0
-    min_abs_dH: float = 10.0
 
     def __post_init__(self):
-        for k in ("dH_seeds", "fwhm_factors"):
-            try:
-                self._set(k, tuple(_finite("multistart", k, v) for v in getattr(self, k)))
-            except TypeError:
-                raise ValueError(f"multistart[{k!r}] must be a sequence of numbers, "
-                                 f"got {getattr(self, k)!r}")
-        if not self.dH_seeds and not self.fwhm_factors:
-            raise ValueError("multistart needs at least one dH seed or fwhm factor")
-        if _finite("multistart", "seed_Tm_K", self.seed_Tm_K) <= 0:
-            raise ValueError(f"multistart['seed_Tm_K'] must be > 0, got {self.seed_Tm_K!r}")
-        if _finite("multistart", "min_abs_dH", self.min_abs_dH) < 0:
-            raise ValueError(f"multistart['min_abs_dH'] must be >= 0, got {self.min_abs_dH!r}")
-
-
-@dataclass(frozen=True)
-class RawSettings(_Settings):
-    """Raw Tm (crossing of the mean baseline with the data): the first / last
-    ``edge_skip`` points are ignored when searching for the crossing."""
-    _group = "raw"
-    edge_skip: int = 10
-
-    def __post_init__(self):
-        self._set("edge_skip", _positive_int("raw", "edge_skip", self.edge_skip, minimum=0))
+        try:
+            self._set("dH_seeds", tuple(_finite("multistart", "dH_seeds", v)
+                                        for v in self.dH_seeds))
+        except TypeError:
+            raise ValueError(f"multistart['dH_seeds'] must be a sequence of numbers, "
+                             f"got {self.dH_seeds!r}")
+        if not self.dH_seeds:
+            raise ValueError("multistart needs at least one dH seed")
 
 
 @dataclass(frozen=True)
@@ -339,8 +302,7 @@ def T_m_ds_raw(temperatures,
                baseline_bound_minT = None,
                baseline_bound_maxT = None,
                baseline_unbound_minT = None,
-               baseline_unbound_maxT = None,
-               edge_skip = None):
+               baseline_unbound_maxT = None):
     """Raw Tm: crossing of the mean of the two OLS baselines with the data.
 
     The folded baseline is fitted on [baseline_bound_minT,
@@ -348,13 +310,11 @@ def T_m_ds_raw(temperatures,
     baseline_unbound_maxT] (°C; the inner edges are required, missing outer
     edges default to the scan edges). A zero-width window (equal edges)
     gives a flat baseline at the signal measured nearest that temperature,
-    the best guess when the plateau is missing. ``edge_skip`` (default
-    RawSettings) end points are ignored when searching for the crossing.
+    the best guess when the plateau is missing. The crossing is searched
+    between the windows, in [baseline_bound_maxT, baseline_unbound_minT].
     Returns ``(Tm, y_Tm, base_b, base_ub, base_med)``.
     """
     T = np.array(temperatures)
-    if edge_skip is None:
-        edge_skip = RawSettings().edge_skip
     if baseline_bound_maxT is None or baseline_unbound_minT is None:
         raise ValueError("T_m_ds_raw needs baseline_bound_maxT and baseline_unbound_minT")
 
@@ -388,7 +348,7 @@ def T_m_ds_raw(temperatures,
     # median of base lines
     m_med, b_med = (m_bound + m_unbound) / 2, (b_bound + b_unbound) / 2
 
-    T_m, y_dat = functions.intersect_lin(m_med, b_med, T, ydata, edge_skip=edge_skip)
+    T_m, y_dat = functions.intersect_lin(m_med, b_med, T, ydata, bl_b_maxT, bl_ub_minT)
 
     return T_m, y_dat, (m_bound, b_bound), (m_unbound, b_unbound), (m_med, b_med)
 
@@ -401,15 +361,13 @@ def vant_hoff(T,
              c0,
              border = None,
              T_scale = None,
-             t1_min = None,
-             t1_max = None,
              struct_type = 'heterodimer'):
     """Linearised van't Hoff analysis. Unset options take VanHoffSettings.
 
     ``c0`` is the total strand concentration (M) or, for a heterodimer with
     unequal strands, the pair (c_A, c_B) per strand (M)."""
-    vh = VanHoffSettings.of(border=border, T_scale=T_scale, t1_min=t1_min, t1_max=t1_max)
-    border, T_scale, lo, hi = vh.border, vh.T_scale, vh.t1_min, vh.t1_max
+    vh = VanHoffSettings.of(border=border, T_scale=T_scale)
+    border, T_scale = vh.border, vh.T_scale
     # ln K(θ) from functions.ln_k_from_theta; at Tm (θ = 1/2) K = 1/c_eff
     # (4/c0 for a heterodimer, 1/c0 for a homodimer) — see
     # functions.tm_from_therm.
@@ -441,15 +399,10 @@ def vant_hoff(T,
 
     t1 = [T_scale / (t - constants.T0) for t in T]
 
-    # keep points with a defined ln K and t1 inside [t1_min, t1_max]
-    # (None = no clip on that side)
+    # keep points with a defined ln K
     tt, lnK = [], []
     for x, k in zip(t1, K):
         if k is None:
-            continue
-        if lo is not None and x < lo:
-            continue
-        if hi is not None and x > hi:
             continue
         tt.append(x)
         lnK.append(k)
@@ -457,9 +410,7 @@ def vant_hoff(T,
     if len(tt) < 2:
         raise ValueError(
             f"van't Hoff regression needs at least 2 points with "
-            f"{border} ≤ θ ≤ {1 - border}"
-            + (f" and t1 in [{lo}, {hi}]" if lo is not None or hi is not None else "")
-            + f"; got {len(tt)}"
+            f"{border} ≤ θ ≤ {1 - border}, got {len(tt)}"
         )
 
     xdata = np.array(tt)
@@ -564,41 +515,20 @@ def vant_hoff_concentration(
         "self_complementary": bool(self_complementary),
     }
 
-def _slope_cap(T, d, k=5.0):
-    """Baseline-slope magnitude cap: k× the naive whole-data slope amplitude.
-
-    Under a two-state model the folded/unfolded baselines are linear regions
-    of the signal; a fitted slope much larger than the overall
-    (F_max-F_min)/(T_max-T_min) implies the baseline is absorbing part of the
-    transition and is unphysical. k=5 leaves plenty of headroom for real
-    baseline drift while ruling out the pathological "baseline explains the
-    whole curve" minima that trap the solver at the initial dH seed.
-    """
-    span_T = float(T[-1] - T[0])
-    span_S = float(np.nanmax(d) - np.nanmin(d))
-    if span_T <= 0 or span_S <= 0:
-        return np.inf
-    return k * span_S / span_T
-
-
-def _fit_bounds(T, d, mode=None, bounds=None):
+def _fit_bounds(mode=None, bounds=None):
     """Return (lo, hi) parameter bounds for [dH, dS, m1, b1, m2, b2].
 
-    ``bounds`` is a BoundsSettings or an override dict (dH / dS boxes,
-    slope_cap_k); ``mode`` overrides ``bounds['mode']``. Baseline modes:
-      "physical"  : |m1|, |m2| <= slope_cap_k × (ΔS/ΔT of the data)
+    ``bounds`` is a BoundsSettings or an override dict (dH / dS boxes);
+    ``mode`` overrides ``bounds['mode']``. Baseline modes:
+      "unbounded" : both slopes free
       "loose"     : m1 >= 0, m2 free
       "positive"  : m1 >= 0, m2 >= 0
-      "unbounded" : both slopes free
     Intercepts are always free.
     """
     b = BoundsSettings.of(bounds, mode=mode)
     (dH_lo, dH_hi), (dS_lo, dS_hi) = b.dH, b.dS
     inf = np.inf
-    if b.mode == "physical":
-        cap = _slope_cap(T, d, k=b.slope_cap_k)
-        m1, m2 = (-cap, cap), (-cap, cap)
-    elif b.mode == "loose":
+    if b.mode == "loose":
         m1, m2 = (0.0, inf), (-inf, inf)
     elif b.mode == "positive":
         m1, m2 = (0.0, inf), (0.0, inf)
@@ -606,64 +536,6 @@ def _fit_bounds(T, d, mode=None, bounds=None):
         m1, m2 = (-inf, inf), (-inf, inf)
     return ([dH_lo, dS_lo, m1[0], -inf, m2[0], -inf],
             [dH_hi, dS_hi, m1[1],  inf, m2[1],  inf])
-
-
-def dH_seed_from_fwhm(T, S, struct_type="heterodimer", folding=True,
-                      smooth_window=21, smooth_polyorder=3):
-    """Estimate ΔH (kcal/mol) from the FWHM of dS/dT — no baseline required.
-
-    For a two-state transition centred at Tm, dθ/dT is peaked and the peak
-    FWHM is a fixed multiple of R·Tm²/|ΔH|. The formula
-    ``|ΔH| ≈ 3.526 R Tm² / FWHM``
-    applies to both mono- and bimolecular two-state melts. Returns None if a
-    peak cannot be located. ``folding=True`` returns a negative value
-    (RNAmelt's helix-formation sign convention).
-
-    A sloping baseline broadens the observed dS/dT peak, so this estimator
-    systematically UNDER-predicts |ΔH| by a factor typically 1.3–1.8. It is
-    intended as a robust starting point for the non-linear fit, not as a
-    final result.
-    """
-    from scipy.signal import savgol_filter
-    T = np.asarray(T, dtype=float); S = np.asarray(S, dtype=float)
-    n = len(T)
-    if n < 11:
-        return None
-    dt = float(np.median(np.diff(T)))
-    w = min(smooth_window, n if n % 2 else n - 1)
-    w = w if w % 2 else w - 1
-    p = min(smooth_polyorder, w - 1)
-    dS = savgol_filter(S, w, p, deriv=1) / dt
-
-    up = float(S[-max(3, n // 10):].mean()) > float(S[:max(3, n // 10)].mean())
-    if not up:
-        dS = -dS
-    ipk = int(np.argmax(dS))
-    peak = float(dS[ipk])
-    if peak <= 0:
-        return None
-
-    half = peak / 2.0
-    left, right = ipk, ipk
-    while left > 0 and dS[left] > half:
-        left -= 1
-    while right < n - 1 and dS[right] > half:
-        right += 1
-
-    def _cross(i0, i1):
-        y0, y1 = dS[i0], dS[i1]
-        return T[i0] if y0 == y1 else T[i0] + (half - y0) / (y1 - y0) * (T[i1] - T[i0])
-
-    T_lo = _cross(left, left + 1) if left + 1 <= ipk else T[left]
-    T_hi = _cross(right - 1, right) if right - 1 >= ipk else T[right]
-    fwhm = float(T_hi - T_lo)
-    if fwhm <= 0:
-        return None
-
-    Tm_K = float(T[ipk]) + 273.15
-    dH_mag = 3.526 * constants.R * Tm_K * Tm_K / fwhm
-    dH = -dH_mag if folding else dH_mag
-    return float(dH)
 
 
 def _intercept_seed(d, lin_init, head=True):
@@ -718,7 +590,7 @@ def fit_full_function(
 
     x_init = np.array([dH0, dS0, *b1_init, *b2_init])  # dH, dS, m1, b1, m2, b2
 
-    fit_bounds = _fit_bounds(xdata, ydata, bounds_mode, bounds)
+    fit_bounds = _fit_bounds(bounds_mode, bounds)
     # scipy refuses x0 that violates the bounds — clip aggressive seeds
     # (e.g. an FWHM-derived dH near the lower bound) into the feasible box.
     x_init = np.clip(x_init, fit_bounds[0], fit_bounds[1])
@@ -845,10 +717,10 @@ def fit_full_function_multi(
     x_init = np.array(x_inits)
 
     # shared dH/dS box, then per-curve baseline bounds from the same helper
-    lo0, hi0 = _fit_bounds(np.asarray(T[0]), np.asarray(ds[0]), bounds_mode, bounds_list[0])
+    lo0, hi0 = _fit_bounds(bounds_mode, bounds_list[0])
     bounds_lo, bounds_hi = lo0[:2], hi0[:2]
     for i in range(n):
-        lo_i, hi_i = _fit_bounds(np.asarray(T[i]), np.asarray(ds[i]), bounds_mode, bounds_list[i])
+        lo_i, hi_i = _fit_bounds(bounds_mode, bounds_list[i])
         bounds_lo.extend(lo_i[2:])
         bounds_hi.extend(hi_i[2:])
     fit_bounds = (bounds_lo, bounds_hi)

@@ -20,10 +20,10 @@ windows (given, or auto-detected when omitted), so a MultiCurves may hold
 curves of different lengths.
 
 Every tunable default is a field of one settings class: WindowSettings,
-SolverSettings, VanHoffSettings, FitInitSettings, BoundsSettings,
-MultistartSettings and RawSettings. Override them per curve with the
-matching `windows=`, `solver=`, `vh=`, `fit_init=`, `bounds=`,
-`multistart=` and `raw=` arguments of SingleCurve (an instance or a dict of
+SolverSettings, VanHoffSettings, FitInitSettings, BoundsSettings
+and MultistartSettings. Override them per curve with the
+matching `windows=`, `solver=`, `vh=`, `fit_init=`, `bounds=`
+and `multistart=` arguments of SingleCurve (an instance or a dict of
 overrides), or per call on its analysis methods.
 """
 
@@ -37,7 +37,6 @@ from rnamelt.methods import (
     BoundsSettings,
     FitInitSettings,
     MultistartSettings,
-    RawSettings,
     SolverSettings,
     VanHoffSettings,
     WindowSettings,
@@ -75,7 +74,6 @@ __all__ = [
     "FitInitSettings",
     "BoundsSettings",
     "MultistartSettings",
-    "RawSettings",
     "WindowSettings",
     "BOUNDS_MODES",
     "SEED_POLICIES",

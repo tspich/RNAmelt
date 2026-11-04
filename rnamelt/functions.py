@@ -31,30 +31,28 @@ def fit_linear(T, d, minT, maxT):
 
     return (res_lsq.x[0], res_lsq.x[1])
 
-def intersect_lin(m, b, xs, ys, edge_skip=10):
-    """First crossing (nearest the window centre if several) of the line
-    y = m·x + b with the data (xs, ys), by linear interpolation. The first
-    and last ``edge_skip`` points are ignored."""
+def intersect_lin(m, b, xs, ys, lo, hi):
+    """Crossing of the line y = m·x + b with the data (xs, ys), by linear
+    interpolation, inside [lo, hi]; the one nearest the centre of [lo, hi]
+    if there are several."""
     diffs = [y - linear(x, m, b) for x, y in zip(xs, ys)]
-    hits = [i for i in range(edge_skip, len(ys) - edge_skip - 1)
-            if diffs[i] == 0 or diffs[i] * diffs[i + 1] < 0]
-    if not hits:
-        lo = xs[min(edge_skip, len(xs) - 1)]
-        hi = xs[max(-edge_skip - 1, -len(xs))]
+    crossings = []
+    for i in range(len(ys) - 1):
+        if diffs[i] == 0:
+            x = xs[i]
+        elif diffs[i] * diffs[i + 1] < 0:
+            x = xs[i] + (xs[i + 1] - xs[i]) * diffs[i] / (diffs[i] - diffs[i + 1])
+        else:
+            continue
+        if lo <= x <= hi:
+            crossings.append(x)
+    if not crossings:
         raise ValueError(
-            f"baseline does not intersect data in window [{lo:.1f}, {hi:.1f}]"
+            f"mean baseline does not cross the data between the baseline "
+            f"windows [{lo:.1f}, {hi:.1f}] °C"
         )
-
-    i = hits[0]
-    if len(hits) > 1:
-        midT = 0.5 * (xs[0] + xs[-1])
-        i = min(hits, key=lambda k: abs(xs[k] - midT))
-
-    x1, y1 = xs[i], ys[i]
-    x2, y2 = xs[i + 1], ys[i + 1]
-    m_int = (y2 - y1) / (x2 - x1)
-    b_int = y1 - m_int * x1
-    x = (b_int - b) / (m - m_int)
+    mid = 0.5 * (lo + hi)
+    x = min(crossings, key=lambda c: abs(c - mid))
     return x, linear(x, m, b)
 
 def full_function(T, dH, dS, m1, b1, m2, b2, c0 = 1e-6, struct_type='heterodimer'):
