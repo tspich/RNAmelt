@@ -1,0 +1,16 @@
+{
+  "description": "MeltR simulated two-state heteroduplex (df.test.data, DS2), nine absorbance melting curves",
+  "source": "MeltR, Sieg et al. (2023) Biophys. Rep. 3:100101, MIT licence",
+  "struct_type": "heterodimer",
+  "oligo_uM_per_strand": {
+    "sample_1": 2.6095,
+    "sample_2": 3.4042,
+    "sample_3": 7.0724,
+    "sample_4": 12.4651,
+    "sample_5": 17.2686,
+    "sample_6": 16.6045,
+    "sample_7": 54.9247,
+    "sample_8": 96.8119,
+    "sample_9": 140.349
+  }
+}
