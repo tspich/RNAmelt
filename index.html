@@ -337,9 +337,10 @@ tailwind.config = {
         <div>
           <label class="text-xs font-medium block mb-1" for="advBoundsMode">Baseline slopes</label>
           <select id="advBoundsMode" class="sb-input adv-input"
-            title="unbounded: free · loose: folded slope ≥ 0 · positive: both ≥ 0">
+            title="unbounded: free · loose_folded: folded slope ≥ 0 · loose_unfolded: unfolded slope ≥ 0 · positive: both ≥ 0">
             <option value="">unbounded (default)</option>
-            <option value="loose">loose</option>
+            <option value="loose_folded">loose_folded</option>
+            <option value="loose_unfolded">loose_unfolded</option>
             <option value="positive">positive</option>
           </select>
         </div>

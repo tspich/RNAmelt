@@ -350,6 +350,7 @@ class SingleCurve:
         seeds: Optional[Sequence[float]] = None,
         vh_fit: Optional[VanHoffFit] = None,
         vh: Optional[Mapping[str, Any]] = None,
+        tm_check: bool = True,
     ) -> SingleFit:
         """Non-linear two-state fit.
 
@@ -360,7 +361,10 @@ class SingleCurve:
             ("auto" / "vh" / "user" / "fallback"), e.g.
             ``fit_init={"seed_from": "user", "dH_init": -100, "dS_init": -0.28}``.
         bounds, bounds_mode : fit bounds; ``bounds_mode`` is a shortcut for
-            ``bounds={"mode": ...}`` ("unbounded", "loose" or "positive").
+            ``bounds={"mode": ...}`` ("unbounded", "loose_folded",
+            "loose_unfolded", "positive" or "flat_unfolded"; "loose" =
+            "loose_folded"). "flat_unfolded" holds the unfolded baseline
+            slope at 0, e.g. for a curve cut before its unfolded plateau.
         solver : scipy least_squares options.
         multistart : settings used when ``strategy="multistart"``.
         strategy : "single" (one fit) or "multistart" (one fit per seed,
@@ -368,6 +372,9 @@ class SingleCurve:
         seeds : explicit multistart dH seeds (kcal/mol).
         vh_fit : precomputed van't Hoff result used for van't Hoff seeding;
             otherwise ``vant_hoff(vh=vh)`` is run when needed.
+        tm_check : reject a fit whose Tm lies outside the fit window (the
+            default). False keeps it, e.g. for a curve deliberately cut
+            before the end of its transition.
 
         The starting values used are reported in ``SingleFit.seed``.
         """
@@ -401,7 +408,7 @@ class SingleCurve:
                 )
             except Exception as e:
                 return SingleFit(ok=False, error=str(e), seed=seed_info)
-            err = _tm_outside(Tm, TT)
+            err = _tm_outside(Tm, TT) if tm_check else None
             if err:
                 return SingleFit(ok=False, error=f"{err} (dH={dH:.1f})",
                                  converged=bool(converged), seed=seed_info)
@@ -555,6 +562,8 @@ class MultiCurves(Sequence[SingleCurve]):
         bounds_mode: Optional[str] = None,
         solver: Optional[Mapping[str, Any]] = None,
         vh: Optional[Mapping[str, Any]] = None,
+        tm_check: Union[bool, Sequence[str]] = True,
+        algorithm: str = "joint",
     ) -> GlobalFit:
         """Joint two-state fit: one dH / dS shared by all curves, baselines
         per curve.
@@ -569,7 +578,28 @@ class MultiCurves(Sequence[SingleCurve]):
         van't Hoff estimates that fall inside the dH / dS bounds
         (``vant_hoff(vh=vh)`` per curve). The seeds used are
         reported in ``GlobalFit.seed``.
+
+        tm_check : the fit is rejected if a curve's model Tm lies outside
+            that curve's fit window. True checks every curve, False none,
+            and a collection of curve names checks all curves except those
+            (e.g. curves cut before the end of their transition).
+        algorithm : "joint" (default) optimises ΔH, ΔS and all baselines
+            together; "projection" optimises ΔH and ΔS only and solves each
+            curve's baselines exactly for every ΔH/ΔS (same objective,
+            windows and bounds, so the same minimum; much faster with many
+            curves). "projection" ignores b1_init / b2_init and needs
+            solver loss="linear".
         """
+        if algorithm not in methods.GLOBAL_ALGORITHMS:
+            raise ValueError(f"unknown algorithm {algorithm!r}; "
+                             f"valid: {list(methods.GLOBAL_ALGORITHMS)}")
+        if isinstance(tm_check, bool):
+            skip_tm = set() if tm_check else {c.name for c in self.curves}
+        else:
+            skip_tm = set(tm_check)
+            unknown = sorted(skip_tm - {c.name for c in self.curves})
+            if unknown:
+                raise ValueError(f"tm_check names no curve of this set: {unknown}")
         inits = [c.fit_init.updated(fit_init) for c in self.curves]
         bnds  = [c.bounds.updated(bounds).updated({"mode": bounds_mode}) for c in self.curves]
         sols  = [c.solver.updated(solver) for c in self.curves]
@@ -612,12 +642,13 @@ class MultiCurves(Sequence[SingleCurve]):
                 solver     = sol,
                 return_converged = True,
                 return_errors    = True,
+                algorithm  = algorithm,
             )
         except Exception as e:
             return GlobalFit(error=f"global fit failed: {e}", seed=seed_info)
 
         for i, c in enumerate(self.curves):
-            err = _tm_outside(Tms[i], Ts[i])
+            err = None if c.name in skip_tm else _tm_outside(Tms[i], Ts[i])
             if err:
                 return GlobalFit(error=f"curve {c.name!r}: {err} (dH={dH:.1f})",
                                  converged=bool(converged), seed=seed_info)

@@ -175,7 +175,7 @@ tailwind.config = {
             <tr><td>van't Hoff border</td><td><code>0.15</code></td><td>Fraction of θ trimmed at each end of the van't Hoff regression; larger keeps fewer, more central points (0–0.5).</td></tr>
             <tr><td>lin_init</td><td><code>10</code></td><td>Number of first / last points averaged to seed the baseline intercepts of the fit.</td></tr>
             <tr><td>ΔH start, ΔS start</td><td>van't Hoff</td><td>Starting values of the non-linear fit (folding, so negative). ΔS is in cal/(mol·K), like the results. A value you leave blank comes from the van't Hoff estimate.</td></tr>
-            <tr><td>Baseline slopes</td><td><code>unbounded</code></td><td><code>unbounded</code>: free · <code>loose</code>: folded slope ≥ 0 · <code>positive</code>: both ≥ 0.</td></tr>
+            <tr><td>Baseline slopes</td><td><code>unbounded</code></td><td><code>unbounded</code>: free · <code>loose_folded</code>: folded slope ≥ 0 · <code>loose_unfolded</code>: unfolded slope ≥ 0 · <code>positive</code>: both ≥ 0.</td></tr>
             <tr><td>Fit strategy</td><td><code>single</code></td><td><code>multistart</code> runs one fit per ΔH seed and keeps the best — slower, but more robust for hard curves. Not used by the multi (shared ΔH) fit.</td></tr>
           </tbody>
         </table>
@@ -296,12 +296,12 @@ cdr.per_curve, cdr.skipped</code></pre>
             <tr><td><code>solver</code></td><td><code>SolverSettings</code></td><td><code>scipy.optimize.least_squares</code> options: <code>max_nfev</code>, tolerances, <code>loss</code>, <code>f_scale</code>, <code>x_scale</code>, …</td></tr>
             <tr><td><code>vh</code></td><td><code>VanHoffSettings</code></td><td>van't Hoff: <code>border</code> (θ range kept), <code>T_scale</code></td></tr>
             <tr><td><code>fit_init</code></td><td><code>FitInitSettings</code></td><td>starting values: <code>seed_from</code>, <code>dH_init</code>, <code>dS_init</code>, <code>lin_init</code>, <code>b1_init</code>, <code>b2_init</code>, fallbacks</td></tr>
-            <tr><td><code>bounds</code></td><td><code>BoundsSettings</code></td><td><code>mode</code> (baseline slopes: <code>unbounded</code> · <code>loose</code> · <code>positive</code>), <code>dH</code> / <code>dS</code> boxes</td></tr>
+            <tr><td><code>bounds</code></td><td><code>BoundsSettings</code></td><td><code>mode</code> (baseline slopes: <code>unbounded</code> · <code>loose_folded</code> · <code>loose_unfolded</code> · <code>positive</code>; <code>loose</code> is an alias of <code>loose_folded</code>), <code>dH</code> / <code>dS</code> boxes</td></tr>
             <tr><td><code>multistart</code></td><td><code>MultistartSettings</code></td><td><code>dH_seeds</code></td></tr>
           </tbody>
         </table>
         <p>Pass a partial dict <strong>per curve</strong> (validated when the curve is built — typos raise <code>ValueError</code>) or <strong>per call</strong> (applies to that call only):</p>
-<pre><code>c = SingleCurve(T, signal, oligoC=0.5, vh={"border": 0.2}, bounds={"mode": "loose"})
+<pre><code>c = SingleCurve(T, signal, oligoC=0.5, vh={"border": 0.2}, bounds={"mode": "loose_folded"})
 
 c.fit(solver={"max_nfev": 500})
 c.fit(bounds_mode="unbounded")          # shortcut for bounds={"mode": ...}

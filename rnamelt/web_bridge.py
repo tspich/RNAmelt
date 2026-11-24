@@ -33,7 +33,8 @@ Missing or null values keep the API defaults:
     vh          : {border}                      → SingleCurve(vh=...)
     fit_init    : {dH_init, dS_init, lin_init}  → SingleCurve(fit_init=...),
                   dH in kcal/mol, dS in kcal/(mol·K)
-    bounds_mode : "unbounded" | "loose" | "positive"
+    bounds_mode : "unbounded" | "loose_folded" | "loose_unfolded" | "positive"
+                  ("loose" = "loose_folded")
     strategy    : "single" | "multistart"  (single-curve and concentration
                   fits; the global fit is always one fit)
 
@@ -253,7 +254,7 @@ def _window_list(curve: SingleCurve) -> list:
 def _run_multi(df: pd.DataFrame, params: Mapping[str, Any]) -> dict:
     curves, T_all = _build_curves(df, params)
     ms = MultiCurves(curves)
-    gf = ms.global_fit()
+    gf = ms.global_fit(algorithm=_global_algorithm(params))
 
     if not gf.ok:
         return {"is_multi": True, "error": gf.error}
@@ -488,6 +489,14 @@ def _settings_kw(params: Mapping[str, Any]) -> dict:
 
 def _strategy(params: Mapping[str, Any]) -> str:
     return params.get("strategy") or "single"
+
+
+def _global_algorithm(params: Mapping[str, Any]) -> str:
+    """Global-fit algorithm: "projection" (same result as "joint", much
+    faster), or "joint" if a robust solver loss is requested, which
+    "projection" does not support."""
+    loss = (params.get("solver") or {}).get("loss", "linear")
+    return "projection" if loss == "linear" else "joint"
 
 
 def _build_curve(T: np.ndarray, S: np.ndarray,

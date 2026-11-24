@@ -40,7 +40,10 @@ def _check_fit_status(res_lsq):
 # None in an override keeps the current value.
 
 SEED_POLICIES = ("auto", "vh", "user", "fallback")
-BOUNDS_MODES = ("unbounded", "loose", "positive")
+BOUNDS_MODES = ("unbounded", "loose_folded", "loose_unfolded", "positive",
+                "flat_unfolded")
+# Older names still accepted, mapped to the current one.
+_BOUNDS_MODE_ALIASES = {"loose": "loose_folded"}
 
 # Options of SolverSettings forwarded as-is to least_squares().
 _SCIPY_LEAST_SQUARES_KEYS = (
@@ -130,18 +133,26 @@ class SolverSettings(_Settings):
     jac: str = "2-point"
     verbose: int = 0
     x_scale: Mapping = field(default_factory=lambda: {
-        "dH": 1.0, "dS": 0.01, "slope": 1.0, "intercept": 100.0})
+        "dH": 10.0, "dS": 0.03, "slope": "auto", "intercept": "auto"})
 
     def __post_init__(self):
-        xs = dict(self.x_scale)
-        unknown = sorted(set(xs) - {"dH", "dS", "slope", "intercept"})
-        if unknown:
-            raise ValueError(f"unknown solver['x_scale'] option(s) {unknown}; "
-                             f"valid keys: ['dH', 'dS', 'slope', 'intercept']")
-        for k, v in xs.items():
-            if _finite("solver['x_scale']", k, v) <= 0:
-                raise ValueError(f"solver['x_scale'][{k!r}] must be > 0, got {v!r}")
-        self._set("x_scale", xs)
+        if isinstance(self.x_scale, str):
+            if self.x_scale != "jac":
+                raise ValueError(f"solver['x_scale'] must be 'jac' or a mapping, "
+                                 f"got {self.x_scale!r}")
+        else:
+            xs = dict(self.x_scale)
+            unknown = sorted(set(xs) - {"dH", "dS", "slope", "intercept"})
+            if unknown:
+                raise ValueError(f"unknown solver['x_scale'] option(s) {unknown}; "
+                                 f"valid keys: ['dH', 'dS', 'slope', 'intercept']")
+            for k, v in xs.items():
+                if v == "auto" and k in ("slope", "intercept"):
+                    continue
+                if _finite("solver['x_scale']", k, v) <= 0:
+                    raise ValueError(f"solver['x_scale'][{k!r}] must be > 0 "
+                                     f"(or 'auto' for slope / intercept), got {v!r}")
+            self._set("x_scale", xs)
         if _finite("solver", "max_nfev", self.max_nfev) < 1:
             raise ValueError(f"solver['max_nfev'] must be >= 1, got {self.max_nfev!r}")
 
@@ -241,6 +252,7 @@ class BoundsSettings(_Settings):
     dS: tuple = (-5.0, 0.0)
 
     def __post_init__(self):
+        self._set("mode", _BOUNDS_MODE_ALIASES.get(self.mode, self.mode))
         if self.mode not in BOUNDS_MODES:
             raise ValueError(f"unknown bounds mode {self.mode!r}; valid: {list(BOUNDS_MODES)}")
         self._set("dH", _interval("bounds", "dH", self.dH))
@@ -290,12 +302,29 @@ def _least_squares_kwargs(solver):
     return {k: getattr(s, k) for k in _SCIPY_LEAST_SQUARES_KEYS}
 
 
-def _x_scale(solver, n_curves=1):
-    """x_scale vector for [dH, dS] + n_curves × [m1, b1, m2, b2]."""
-    xs = SolverSettings.of(solver).x_scale
-    per_curve = [xs["slope"], xs["intercept"], xs["slope"], xs["intercept"]]
-    return [xs["dH"], xs["dS"]] + per_curve * n_curves
+#def _x_scale(solver, n_curves=1):
+#    """x_scale vector for [dH, dS] + n_curves × [m1, b1, m2, b2]."""
+#    xs = SolverSettings.of(solver).x_scale
+#    per_curve = [xs["slope"], xs["intercept"], xs["slope"], xs["intercept"]]
+#    return [xs["dH"], xs["dS"]] + per_curve * n_curves
+def _x_scale(solver, temps, signals):
+    """x_scale for [dH, dS] + one [m1, b1, m2, b2] block per curve.
 
+    temps / signals: one array per curve (a single curve is a list of one).
+    Returns "jac" or the scale vector; "auto" slope / intercept scales come
+    from each curve's signal range and temperature range.
+    """
+    xs = SolverSettings.of(solver).x_scale
+    if xs == "jac":
+        return "jac"
+    scale = [xs["dH"], xs["dS"]]
+    for T, y in zip(temps, signals):
+        y_range = float(np.ptp(y)) or max(abs(float(np.mean(y))), 1.0)
+        T_range = float(np.ptp(T)) or 1.0
+        intercept = y_range if xs["intercept"] == "auto" else xs["intercept"]
+        slope = y_range / T_range if xs["slope"] == "auto" else xs["slope"]
+        scale += [slope, intercept, slope, intercept]
+    return scale
 
 def T_m_ds_raw(temperatures,
                ydata,
@@ -521,21 +550,174 @@ def _fit_bounds(mode=None, bounds=None):
     ``bounds`` is a BoundsSettings or an override dict (dH / dS boxes);
     ``mode`` overrides ``bounds['mode']``. Baseline modes:
       "unbounded" : both slopes free
-      "loose"     : m1 >= 0, m2 free
-      "positive"  : m1 >= 0, m2 >= 0
-    Intercepts are always free.
+      "loose_folded"   : m1 >= 0, m2 free  ("loose" is an alias)
+      "loose_unfolded" : m1 free, m2 >= 0
+      "positive"       : m1 >= 0, m2 >= 0
+      "flat_unfolded"  : m1 >= 0, m2 = 0 (unfolded baseline held flat,
+                         e.g. for a curve cut before its unfolded plateau)
+    Intercepts are always free. A parameter whose low and high bound are
+    equal is held fixed at that value (see _least_squares_fixed).
     """
     b = BoundsSettings.of(bounds, mode=mode)
     (dH_lo, dH_hi), (dS_lo, dS_hi) = b.dH, b.dS
     inf = np.inf
-    if b.mode == "loose":
+    if b.mode == "loose_folded":
         m1, m2 = (0.0, inf), (-inf, inf)
+    elif b.mode == "loose_unfolded":
+        m1, m2 = (-inf, inf), (0.0, inf)
     elif b.mode == "positive":
         m1, m2 = (0.0, inf), (0.0, inf)
+    elif b.mode == "flat_unfolded":
+        m1, m2 = (0.0, inf), (0.0, 0.0)
     else:  # "unbounded"
         m1, m2 = (-inf, inf), (-inf, inf)
     return ([dH_lo, dS_lo, m1[0], -inf, m2[0], -inf],
             [dH_hi, dS_hi, m1[1],  inf, m2[1],  inf])
+
+
+_FD_JAC = ("2-point", "3-point", "cs")
+GLOBAL_ALGORITHMS = ("joint", "projection")
+
+
+def _project_baselines(theta, T, y, lo, hi):
+    """Best baselines [m1, b1, m2, b2] of one curve for a given folded
+    fraction θ(T): the model is linear in them, so this is a (bounded)
+    linear least-squares problem, solved exactly. Parameters with equal low
+    and high bound are held at that value."""
+    from scipy.optimize import lsq_linear
+    X = np.column_stack([theta * T, theta, (1 - theta) * T, 1 - theta])
+    free = lo < hi
+    p = np.where(free, 0.0, lo)
+    r = y - X[:, ~free] @ lo[~free]
+    Xf = X[:, free]
+    sc = np.linalg.norm(Xf, axis=0)
+    sc[sc == 0] = 1.0                        # column scaling for conditioning
+    A = Xf / sc
+    lof, hif = lo[free] * sc, hi[free] * sc
+    if np.all(np.isneginf(lof)) and np.all(np.isposinf(hif)):
+        pf = np.linalg.lstsq(A, r, rcond=None)[0]
+    else:
+        pf = lsq_linear(A, r, bounds=(lof, hif), method="bvls").x
+    p[free] = pf / sc
+    return p
+
+
+def _fit_projection(T, ds, cs, c0, struct_type, x_init, fit_bounds, sparsity,
+                    solver, need_jac=True):
+    """Global fit by variable projection: least_squares over ΔH, ΔS only,
+    each curve's baselines solved exactly for every ΔH/ΔS (see
+    _project_baselines). Returns ``(res, x)`` like _least_squares_fixed:
+    ``res`` has status / nfev / message of the ΔH/ΔS fit and, with
+    ``need_jac``, jac / fun / active_mask of the full problem (all free
+    parameters) at the solution, so _dH_dS_covariance gives the same kind
+    of standard errors as the joint fit."""
+    from types import SimpleNamespace
+    lo, hi = (np.asarray(b, dtype=float) for b in fit_bounds)
+    n = len(ds)
+    curve_cs = list(cs) if cs is not None and len(cs) else [c0] * n
+    Ts = [np.asarray(t, dtype=float) for t in T]
+    ys = [np.asarray(d, dtype=float) for d in ds]
+    kw = {"cs": cs, "c0": c0, "struct_type": struct_type}
+
+    def full_x(z):
+        x = np.empty(2 + 4 * n)
+        x[:2] = z
+        for i in range(n):
+            th = functions.folded_fraction(Ts[i], z[0], z[1], curve_cs[i], struct_type)
+            s = slice(2 + 4 * i, 6 + 4 * i)
+            x[s] = _project_baselines(th, Ts[i], ys[i], lo[s], hi[s])
+        return x
+
+    def outer(z):
+        return functions.full_function_multi_res(full_x(z), Ts, ys, **kw)
+
+    xs = _x_scale(solver, Ts, ys)
+    xs = xs if isinstance(xs, str) else np.asarray(xs[:2], dtype=float)
+    res = least_squares(outer, np.asarray(x_init[:2], dtype=float),
+                        bounds=(lo[:2], hi[:2]), x_scale=xs,
+                        **_least_squares_kwargs(solver))
+    x = full_x(res.x)
+
+    out = SimpleNamespace(status=res.status, nfev=res.nfev, message=res.message,
+                          x=res.x, jac=None, fun=None, active_mask=None)
+    if need_jac:
+        from scipy.optimize._numdiff import approx_derivative
+        free = lo < hi
+        jac_method = SolverSettings.of(solver).jac
+        jac_method = jac_method if jac_method in _FD_JAC else "2-point"
+
+        def fun_free(xf):
+            xx = x.copy()
+            xx[free] = xf
+            return functions.full_function_multi_res(xx, Ts, ys, **kw)
+
+        out.fun = fun_free(x[free])
+        out.jac = approx_derivative(fun_free, x[free], method=jac_method,
+                                    bounds=(lo[free], hi[free]),
+                                    sparsity=np.asarray(sparsity, dtype=bool)[:, free],
+                                    f0=out.fun).toarray()
+        # parameters held at a bound by the solution (as least_squares reports)
+        xf, lf, hf = x[free], lo[free], hi[free]
+        tol = 1e-10 * np.maximum(1.0, np.abs(xf))
+        out.active_mask = np.where(np.abs(xf - lf) <= tol, -1,
+                                   np.where(np.abs(xf - hf) <= tol, 1, 0))
+    return out, x
+
+
+def _least_squares_fixed(fun, x_init, fit_bounds, x_scale, args=(), kwargs=None,
+                         sparsity=None, **ls_kwargs):
+    """least_squares over the free parameters only.
+
+    A parameter whose low and high bound are equal is held fixed at that
+    value (scipy needs low < high, so it cannot be bounded there). Returns
+    ``(res_lsq, x)``: the scipy result over the free parameters (its x, jac,
+    active_mask refer to them) and the full parameter vector.
+
+    ``sparsity`` (bool array, residuals × all parameters): which parameters
+    each residual depends on. With a finite-difference ``jac`` the Jacobian
+    is then estimated with grouped steps (one evaluation per group of
+    parameters that share no residual instead of one per parameter) and
+    handed to least_squares as a dense matrix, so the default exact trust-
+    region solver is kept: same Jacobian entries, same steps, same result
+    as without it, only faster.
+    """
+    kwargs = {} if kwargs is None else kwargs
+    lo, hi = (np.asarray(b, dtype=float) for b in fit_bounds)
+    x_init = np.asarray(x_init, dtype=float)
+    free = lo < hi
+    if not free[0] or not free[1]:
+        raise ValueError("ΔH and ΔS must be fit parameters (low < high)")
+    x_fixed = np.where(free, x_init, lo)
+
+    def full(xf):
+        x = x_fixed.copy()
+        x[free] = xf
+        return x
+
+    def fun_free(xf, *a, **k):
+        return fun(full(xf), *a, **k)
+
+    if not isinstance(x_scale, str):
+        x_scale = np.asarray(x_scale, dtype=float)[free]
+
+    jac = ls_kwargs.get("jac", "2-point")
+    if sparsity is not None and isinstance(jac, str) and jac in _FD_JAC:
+        from scipy.optimize._numdiff import approx_derivative, group_columns
+        sp = np.asarray(sparsity, dtype=bool)[:, free]
+        sp_groups = (sp, group_columns(sp))      # column grouping computed once
+        bnds = (lo[free], hi[free])
+        diff_step = ls_kwargs.get("diff_step")
+
+        def jac_grouped(xf, *a, **k):
+            return approx_derivative(fun_free, xf, method=jac, rel_step=diff_step,
+                                     bounds=bnds, sparsity=sp_groups, args=a,
+                                     kwargs=k).toarray()
+
+        ls_kwargs = {**ls_kwargs, "jac": jac_grouped}
+
+    res_lsq = least_squares(fun_free, x_init[free], bounds=(lo[free], hi[free]),
+                            x_scale=x_scale, args=args, kwargs=kwargs, **ls_kwargs)
+    return res_lsq, full(res_lsq.x)
 
 
 def _intercept_seed(d, lin_init, head=True):
@@ -595,18 +777,18 @@ def fit_full_function(
     # (e.g. an FWHM-derived dH near the lower bound) into the feasible box.
     x_init = np.clip(x_init, fit_bounds[0], fit_bounds[1])
 
-    res_lsq = least_squares(functions.full_function_res,
-                            x_init,
-                            bounds = fit_bounds,
-                            x_scale = _x_scale(solver),
-                            args = (xdata, ydata),
-                            kwargs = { 'c0': c0,
-                                       'struct_type': struct_type},
-                            **_least_squares_kwargs(solver))
+    res_lsq, x = _least_squares_fixed(functions.full_function_res,
+                                      x_init,
+                                      fit_bounds,
+                                      _x_scale(solver, [xdata], [ydata]),
+                                      args = (xdata, ydata),
+                                      kwargs = { 'c0': c0,
+                                                 'struct_type': struct_type},
+                                      **_least_squares_kwargs(solver))
 
     converged = _check_fit_status(res_lsq)
 
-    dH, dS, m_b, b_b, m_ub, b_ub = res_lsq.x.tolist()
+    dH, dS, m_b, b_b, m_ub, b_ub = x.tolist()
     dG_37 = dH - (37. - constants.T0) * dS
 
     # median of base lines
@@ -680,6 +862,8 @@ def fit_full_function_multi(
     return_converged=False,
     bounds=None,
     return_errors=False,
+    sparse_jacobian=True,
+    algorithm="joint",
 ):
     """Joint two-state fit of several curves sharing ΔH / ΔS.
 
@@ -689,7 +873,30 @@ def fit_full_function_multi(
     (37 °C), cov_dH_dS and SE_note, from the covariance s²·(JᵀJ)⁻¹ at the
     solution. Tms are model melting temperatures from ΔH/ΔS and each
     curve's concentration; see fit_full_function for the max_nfev behaviour.
+
+    ``sparse_jacobian``: estimate the finite-difference Jacobian with
+    grouped steps (each curve's residuals depend only on ΔH, ΔS and its own
+    baselines), about 6 instead of 2 + 4·n evaluations per Jacobian. The
+    Jacobian entries and the solver are the same as with False, so is the
+    result; False only exists for comparison.
+
+    ``algorithm`` (both minimise the same sum of squares with the same
+    windows and bounds):
+      "joint"      : least_squares over ΔH, ΔS and all 4·n baselines.
+      "projection" : least_squares over ΔH and ΔS only; for every ΔH/ΔS
+                     trial each curve's baselines are the exact (bounded)
+                     linear least-squares solution, since the model is
+                     linear in them (variable projection). Much faster when
+                     there are many curves or weakly determined baselines.
+                     Baseline seeds (b1_inits / b2_inits) are not used;
+                     needs solver loss="linear".
     """
+    if algorithm not in GLOBAL_ALGORITHMS:
+        raise ValueError(f"unknown global fit algorithm {algorithm!r}; "
+                         f"valid: {list(GLOBAL_ALGORITHMS)}")
+    if algorithm == "projection" and SolverSettings.of(solver).loss != "linear":
+        raise ValueError("algorithm='projection' needs solver loss='linear' "
+                         f"(got {SolverSettings.of(solver).loss!r})")
 
     xdata = T
     ydata = ds
@@ -726,19 +933,33 @@ def fit_full_function_multi(
     fit_bounds = (bounds_lo, bounds_hi)
     x_init = np.clip(x_init, fit_bounds[0], fit_bounds[1])
 
-    res_lsq = least_squares(functions.full_function_multi_res,
-                            x_init,
-                            bounds = fit_bounds,
-                            x_scale = _x_scale(solver, n_curves=len(ds)),
-                            args = (xdata, ydata),
-                            kwargs = { 'cs': cs,
-                                       'c0': c0,
-                                       'struct_type': struct_type},
-                            **_least_squares_kwargs(solver))
+    # each curve's residuals depend on dH, dS and its own 4 baseline parameters
+    sizes = [np.size(d) for d in ds]
+    sparsity = np.zeros((sum(sizes), 2 + 4 * n), dtype=bool)
+    row = 0
+    for i, k in enumerate(sizes):
+        sparsity[row:row + k, :2] = True
+        sparsity[row:row + k, 2 + 4 * i: 6 + 4 * i] = True
+        row += k
+
+    if algorithm == "projection":
+        res_lsq, x = _fit_projection(xdata, ydata, cs, c0, struct_type, x_init,
+                                     fit_bounds, sparsity, solver, need_jac=return_errors)
+    else:
+        res_lsq, x = _least_squares_fixed(functions.full_function_multi_res,
+                                          x_init,
+                                          fit_bounds,
+                                          _x_scale(solver, xdata, ydata),
+                                          args = (xdata, ydata),
+                                          kwargs = { 'cs': cs,
+                                                     'c0': c0,
+                                                     'struct_type': struct_type},
+                                          sparsity = sparsity if sparse_jacobian else None,
+                                          **_least_squares_kwargs(solver))
 
     converged = _check_fit_status(res_lsq)
 
-    x = res_lsq.x.tolist()
+    x = x.tolist()
     dH, dS = x[0], x[1]
     dG_37 = dH - (37 - constants.T0) * dS
 
