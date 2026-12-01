@@ -281,10 +281,19 @@ for cc in gf.curves:         # GlobalFitCurve
     print(cc.name, cc.oligoC, cc.Tm)
 
 cdr = m.conc_dependency()    # ConcDepResult — 1/Tm vs ln(C_T/f)
-for s in (cdr.series_raw, cdr.series_vh, cdr.series_fit):
+for label, s in cdr.series.items():          # "raw", "vh", "fit"
     if s.ok:
-        print(s.method, s.dH, s.dS, s.dG, s.r_squared)
-cdr.per_curve, cdr.skipped</code></pre>
+        print(label, s.dH, s.dS, s.dG, s.r_squared)
+cdr.per_curve[0].Tm          # {"raw": …, "vh": …, "fit": …} in °C
+cdr.skipped
+
+# Tms from another source: one more series per label
+cdr = m.conc_dependency(extra_tms={"DSC": {"s1": 44.2, "s2": 48.6, "s3": 53.0}})
+cdr.series["DSC"].dH
+
+# or without curves at all
+from rnamelt import tm_series
+s = tm_series(Tm=[44.2, 48.6, 53.0], oligoC=[0.5, 5.0, 50.0], label="DSC")</code></pre>
         <p>Each curve keeps its own concentration, windows and settings, and curves may differ in length. All curves must share one <code>struct_type</code>.</p>
 
         <h3 id="api-settings">Settings</h3>

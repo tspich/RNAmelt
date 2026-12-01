@@ -244,7 +244,7 @@ def plot_function_fit(axs,
                      horizontalalignment='left')
 
     # plot the function fit
-    axs.plot(T, ydata, lw = 2, color=col_fit, label = fit_label)
+    axs.plot(TT, ydata, lw = 2, color=col_fit, label = fit_label)
 
     if base_bound:
         if base_bound_Tmax in T:
@@ -461,8 +461,9 @@ def plot_concentration(result, *, axes=None, figsize=(13, 5), legend=True):
         if c.signal is not None and c.T_used is not None:
             axes[0].plot(c.T_used, c.signal, lw=2, color=color, alpha=0.75,
                          label=f"{c.name} ({c.oligoC} µM)")
-        if c.Tm_fit is not None and not np.isnan(c.Tm_fit):
-            axes[0].axvline(c.Tm_fit, color=color, ls=":", lw=0.66)
+        tm_fit = c.Tm.get("fit")
+        if tm_fit is not None and not np.isnan(tm_fit):
+            axes[0].axvline(tm_fit, color=color, ls=":", lw=0.66)
     axes[0].set_xlabel(r"Temperature [$^\circ$C]")
     axes[0].set_ylabel("Signal")
     axes[0].set_title("Per-curve signals (dotted lines: fit Tm)")
@@ -474,11 +475,7 @@ def plot_concentration(result, *, axes=None, figsize=(13, 5), legend=True):
     dG_string = r'$\Delta G_{{37}} = {:4.2f}~\frac{{kcal}}{{mol}}$'
 
     # ── panel 2: 1/Tm vs ln(C_T / f) regression for each method ─────────
-    method_colors = {"raw": col_raw, "vh": col_median, "fit": col_fit}
-    for series in (result.series_raw, result.series_vh, result.series_fit):
-        if series is None or not series.ok:
-            continue
-        c = method_colors.get(series.method, "black")
+    for series, c in _series_colors(result):
         axes[1].plot(series.ln_ct, series.inv_tm, "o", color=c,
                      label=f"{series.method} (n={series.n})")
         axes[1].plot(series.ln_ct_line, series.inv_tm_line, "--", color=c, lw=1.5,
@@ -489,6 +486,21 @@ def plot_concentration(result, *, axes=None, figsize=(13, 5), legend=True):
     axes[1].legend(fontsize="small", loc="best")
     fig.tight_layout()
     return fig, axes
+
+
+def _series_colors(result):
+    """(series, colour) for each successful regression of a ConcDepResult:
+    fixed colours for raw / vh / fit, the matplotlib cycle for the others."""
+    fixed = {"raw": col_raw, "vh": col_median, "fit": col_fit}
+    out, k = [], 0
+    for label, series in result.series.items():
+        if label in fixed:
+            c = fixed[label]
+        else:
+            c, k = f"C{3 + k}", k + 1
+        if series is not None and series.ok:
+            out.append((series, c))
+    return out
 
 
 def plot_conc(result, *, ax=None, figsize=(13, 5), legend=True):
@@ -506,11 +518,7 @@ def plot_conc(result, *, ax=None, figsize=(13, 5), legend=True):
         return fig, ax
 
     # ── panel 2: 1/Tm vs ln(C_T / f) regression for each method ─────────
-    method_colors = {"raw": col_raw, "vh": col_median, "fit": col_fit}
-    for series in (result.series_raw, result.series_vh, result.series_fit):
-        if series is None or not series.ok:
-            continue
-        c = method_colors.get(series.method, "black")
+    for series, c in _series_colors(result):
         ax.plot(series.ln_ct, series.inv_tm, "o", color=c,
                 #label=f"{series.method} (n={series.n})"
                 )

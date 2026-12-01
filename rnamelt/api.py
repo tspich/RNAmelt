@@ -23,9 +23,8 @@ def _tm_outside(Tm, T):
     lo, hi = float(np.min(T)), float(np.max(T))
     if lo <= Tm <= hi:
         return None
-    return (f"fit Tm {Tm:.1f} °C lies outside the fit window "
-            f"[{lo:.1f}, {hi:.1f}] °C — the fit did not find the "
-            "transition; check the baseline windows or the starting values")
+    return (f"fit Tm {Tm:.1f} °C lies outside the fit window\n"
+            f"[{lo:.1f}, {hi:.1f}] °C")
 
 
 def _check_seeds_in_bounds(init, bnd):
@@ -45,6 +44,170 @@ def _check_detector_kwargs(kwargs):
     if unknown:
         raise ValueError(f"unknown baseline detector option(s) {unknown}; "
                          f"valid: {sorted(_DETECTOR_KEYS)}")
+
+
+def _parse_oligoC(oligoC, struct_type: str) -> tuple[Optional[float], Optional[float]]:
+    """Validated (A, B) in µM from a per-strand concentration or a pair
+    (A, B); B is None for equal strands, both None for a monomer without
+    a concentration."""
+    if oligoC is None:
+        if struct_type != "monomer":
+            raise ValueError(
+                f"oligoC (per-strand concentration, µM) is required "
+                f"for struct_type={struct_type!r}"
+            )
+        return None, None
+    is_pair = isinstance(oligoC, (tuple, list, np.ndarray))
+    if is_pair and len(oligoC) != 2:
+        raise ValueError(f"oligoC must be a number or a pair (A, B), got {oligoC!r}")
+    if is_pair and struct_type != "heterodimer":
+        raise ValueError(
+            f"a pair of strand concentrations only applies to "
+            f"heterodimers, not struct_type={struct_type!r}"
+        )
+    concs = []
+    for v in (oligoC if is_pair else (oligoC,)):
+        try:
+            f = float(v)
+        except (TypeError, ValueError):
+            f = np.nan
+        if not np.isfinite(f) or f <= 0:
+            raise ValueError(f"oligoC must be a positive finite number, got {v!r}")
+        concs.append(f)
+    return (concs[0], concs[1]) if is_pair else (concs[0], None)
+
+
+def _model_conc(oligoC: Optional[float], oligoC_B: Optional[float], struct_type: str):
+    """Concentration passed to the model functions: the total strand
+    concentration c0 (M), or the pair (c_A, c_B) in M for unequal strands;
+    None for a monomer without a concentration."""
+    if oligoC is None:
+        return None
+    if oligoC_B is not None:
+        return (1e-6 * oligoC, 1e-6 * oligoC_B)
+    return 1e-6 * oligoC * constants.STRAND_STOICHIOMETRY[struct_type]
+
+
+# Tm labels that conc_dependency fills itself; extra_tms may not reuse them.
+TM_LABELS = ("raw", "vh", "fit")
+
+
+def _regress_tms(label: str, tm_K, c_eff) -> ConcentrationSeries:
+    """1/Tm vs ln c_eff for the points with a usable Tm (K) and c_eff (M)."""
+    pts = [(t, c) for t, c in zip(tm_K, c_eff)
+           if t is not None and np.isfinite(t) and t > 0]
+    if len(pts) < 2:
+        return ConcentrationSeries(
+            method=label,
+            error=f"only {len(pts)} usable Tm value(s); need at least 2")
+    tm, ct = (np.array(v, dtype=float) for v in zip(*pts))
+    try:
+        vh = methods.vant_hoff_concentration(tm, c_eff=ct)
+    except ValueError as e:
+        return ConcentrationSeries(method=label, error=str(e))
+
+    ln_ct_line = np.linspace(float(vh["ln_ct"].min()), float(vh["ln_ct"].max()), 50)
+    return ConcentrationSeries(
+        method      = label,
+        ok          = True,
+        n           = len(pts),
+        dH          = vh["dH"],
+        dS          = vh["dS"],
+        dG          = vh["dG_37"],
+        r_squared   = vh["r_squared"],
+        slope       = vh["slope"],
+        intercept   = vh["intercept"],
+        ln_ct       = vh["ln_ct"],
+        inv_tm      = vh["inv_tm"],
+        ln_ct_line  = ln_ct_line,
+        inv_tm_line = vh["slope"] * ln_ct_line + vh["intercept"],
+        SE_dH       = vh["SE_dH"],
+        SE_dS       = vh["SE_dS"],
+        SE_dG       = vh["SE_dG"],
+        cov_dH_dS   = vh["cov_dH_dS"],
+        SE_note     = vh["SE_note"],
+    )
+
+
+def _tm_or_none(v, what: str) -> Optional[float]:
+    """A Tm (°C) as a float; None and NaN mean "no value"."""
+    if v is None:
+        return None
+    try:
+        f = float(v)
+    except (TypeError, ValueError):
+        raise ValueError(f"{what} must be a number (°C) or None, got {v!r}") from None
+    return f if np.isfinite(f) else None
+
+
+_PRECOMPUTED_KEYS = ("Tm", "base_b", "base_ub", "converged")
+
+
+def _check_precomputed_tms(precomputed_tms) -> dict:
+    """precomputed_tms validated: {name: {"Tm": {label: °C or None}, ...}}.
+    Any non-empty string is a label: "raw", "vh" and "fit" stand in for the
+    pipeline's Tms, every other label gets its own series. Entries in another
+    form raise ValueError, so a cache is never silently ignored."""
+    if not precomputed_tms:
+        return {}
+    out = {}
+    for name, entry in precomputed_tms.items():
+        where = f"precomputed_tms[{name!r}]"
+        if not isinstance(entry, Mapping):
+            raise ValueError(f"{where} must be a dict, got {type(entry).__name__}")
+        unknown = sorted(set(entry) - set(_PRECOMPUTED_KEYS), key=str)
+        if unknown:
+            hint = ""
+            if set(unknown) & {"Tm_raw", "Tm_vH", "Tm_fit"}:
+                hint = ('; since 0.3.0 the Tms go in one dict, e.g. '
+                        '{"Tm": {"raw": ..., "vh": ..., "fit": ...}}')
+            raise ValueError(f"{where} has unknown key(s) {unknown}; valid: "
+                             f"{list(_PRECOMPUTED_KEYS)}{hint}")
+        tms = entry.get("Tm")
+        if not isinstance(tms, Mapping) or not tms:
+            raise ValueError(f'{where} needs "Tm", a dict mapping labels '
+                             f'(e.g. "fit") to Tm (°C)')
+        for lbl in tms:
+            if not isinstance(lbl, str) or not lbl:
+                raise ValueError(f"{where}['Tm'] labels must be non-empty strings, got {lbl!r}")
+        out[name] = {**entry, "Tm": {lbl: _tm_or_none(v, f"{where}['Tm'][{lbl!r}]")
+                                     for lbl, v in tms.items()}}
+    return out
+
+
+def tm_series(
+    Tm: Sequence[Optional[float]],
+    oligoC: Sequence[Union[float, tuple[float, float]]],
+    struct_type: str = "heterodimer",
+    label: str = "user",
+) -> ConcentrationSeries:
+    """1/Tm vs ln(C_T/f) regression of Tms from any source, without curves.
+
+    ``Tm`` in °C (None or NaN to leave a point out), ``oligoC`` the
+    per-strand concentration in µM of each point, or a pair (A, B) for a
+    heterodimer with unequal strands, as in ``SingleCurve``. The
+    concentrations enter exactly as in ``conc_dependency`` (ln c_eff), so
+    the same Tms give the same ΔH / ΔS. Returns a ConcentrationSeries whose
+    ``method`` is ``label``; a failed regression has ``ok=False`` and
+    ``error``. Raises ValueError for bad input or a monomer.
+    """
+    if struct_type not in constants.STRAND_STOICHIOMETRY:
+        raise ValueError(f"unknown struct_type {struct_type!r}; valid: "
+                         f"{sorted(constants.STRAND_STOICHIOMETRY)}")
+    if struct_type == "monomer":
+        raise ValueError("the concentration series does not apply to monomers: "
+                         "their Tm does not depend on concentration")
+    Tm, oligoC = list(Tm), list(oligoC)
+    if len(Tm) != len(oligoC):
+        raise ValueError(f"Tm and oligoC must have the same length "
+                         f"(got {len(Tm)} and {len(oligoC)})")
+    tm_K, c_eff = [], []
+    for i, (t, c) in enumerate(zip(Tm, oligoC)):
+        t = _tm_or_none(t, f"Tm[{i}]")
+        tm_K.append(None if t is None else t - constants.T0)
+        a, b = _parse_oligoC(c, struct_type)
+        c_eff.append(functions.c_eff(_model_conc(a, b, struct_type), struct_type))
+    return _regress_tms(label, tm_K, c_eff)
 
 
 _WINDOW_KEYS = ("fold_low_T", "fold_high_T", "unf_low_T", "unf_high_T")
@@ -112,31 +275,7 @@ class SingleCurve:
                 f"unknown struct_type {struct_type!r}; valid: "
                 f"{sorted(constants.STRAND_STOICHIOMETRY)}"
             )
-        if oligoC is None and struct_type != "monomer":
-            raise ValueError(
-                f"oligoC (per-strand concentration, µM) is required "
-                f"for struct_type={struct_type!r}"
-            )
-        oligoC_B = None
-        if oligoC is not None:
-            is_pair = isinstance(oligoC, (tuple, list, np.ndarray))
-            if is_pair and len(oligoC) != 2:
-                raise ValueError(f"oligoC must be a number or a pair (A, B), got {oligoC!r}")
-            if is_pair and struct_type != "heterodimer":
-                raise ValueError(
-                    f"a pair of strand concentrations only applies to "
-                    f"heterodimers, not struct_type={struct_type!r}"
-                )
-            concs = []
-            for v in (oligoC if is_pair else (oligoC,)):
-                try:
-                    f = float(v)
-                except (TypeError, ValueError):
-                    f = np.nan
-                if not np.isfinite(f) or f <= 0:
-                    raise ValueError(f"oligoC must be a positive finite number, got {v!r}")
-                concs.append(f)
-            oligoC, oligoC_B = concs if is_pair else (concs[0], None)
+        oligoC, oligoC_B = _parse_oligoC(oligoC, struct_type)
 
         # Drop NaN signal points once — every consumer downstream can assume
         # clean arrays.
@@ -237,9 +376,7 @@ class SingleCurve:
     def _model_conc(self):
         """Concentration passed to the model functions: the total strand
         concentration c0 (M), or the pair (c_A, c_B) in M for unequal strands."""
-        if self.oligoC_B is not None:
-            return (1e-6 * self.oligoC, 1e-6 * self.oligoC_B)
-        return self.c0
+        return _model_conc(self.oligoC, self.oligoC_B, self.struct_type)
 
     @property
     def c_eff(self) -> Optional[float]:
@@ -307,7 +444,7 @@ class SingleCurve:
         if base_b is None or base_ub is None:
             r = self.raw_tm()
             if not r.ok:
-                return VanHoffFit(ok=False, error=f"baselines unavailable: {r.error}")
+                return VanHoffFit(ok=False, error=f"baselines unavailable:\n{r.error}")
             base_b = base_b if base_b is not None else r.base_b
             base_ub = base_ub if base_ub is not None else r.base_ub
 
@@ -365,6 +502,8 @@ class SingleCurve:
             "loose_unfolded", "positive" or "flat_unfolded"; "loose" =
             "loose_folded"). "flat_unfolded" holds the unfolded baseline
             slope at 0, e.g. for a curve cut before its unfolded plateau.
+            ``bounds={"unfolded": (slope, intercept)}`` holds the whole unfolded
+            baseline fixed, e.g. at the plateau a global fit gave for that curve.
         solver : scipy least_squares options.
         multistart : settings used when ``strategy="multistart"``.
         strategy : "single" (one fit) or "multistart" (one fit per seed,
@@ -415,7 +554,7 @@ class SingleCurve:
             curve_fit = np.array([
                 functions.full_function(t, dH, dS, *base_b, *base_ub,
                                         c0=self._model_conc(), struct_type=self.struct_type)
-                for t in TT
+                for t in self.temps
             ])
             return SingleFit(
                 ok         = True,
@@ -466,7 +605,9 @@ class SingleCurve:
             if not f.ok:
                 last_error = f.error
                 continue
-            rms = float(np.sqrt(np.mean((y - f.curve_fit) ** 2)))
+            #rms = float(np.sqrt(np.mean((y - f.curve_fit) ** 2)))
+            in_window = (self.temps >= self.fold_low_T) & (self.temps <= self.unf_high_T)
+            rms = float(np.sqrt(np.mean((y - f.curve_fit[in_window]) ** 2)))
             if rms < best_cost:
                 best_cost, best = rms, f
         return best if best is not None else SingleFit(
@@ -692,6 +833,7 @@ class MultiCurves(Sequence[SingleCurve]):
         self,
         precomputed_tms: Optional[Mapping[str, Mapping[str, Any]]] = None,
         *,
+        extra_tms: Optional[Mapping[str, Mapping[str, Optional[float]]]] = None,
         fit_init: Optional[Mapping[str, Any]] = None,
         bounds: Optional[Mapping[str, Any]] = None,
         bounds_mode: Optional[str] = None,
@@ -710,20 +852,46 @@ class MultiCurves(Sequence[SingleCurve]):
         "dS_init": -0.28}`` seeds every per-curve fit with your own values
         instead of van't Hoff.
 
+        The result holds one regression per Tm label in ``series``
+        ("raw", "vh", "fit", then the other ``precomputed_tms`` labels, then
+        the ``extra_tms`` labels, each in the order first given), and each
+        curve's Tms in ``per_curve[i].Tm`` (None where a curve has none).
+
         Parameters
         ----------
-        precomputed_tms : optional {curve_name: {"Tm_raw": ..., "Tm_vH": ...,
-            "Tm_fit": ..., "base_b": (m, b), "base_ub": (m, b), "converged": bool}}
-            (floats, or None where unknown). When present for a given curve name, the expensive per-curve
-            ``raw_tm`` / ``vant_hoff`` / ``fit`` pipeline is skipped and the
-            supplied values are used directly. Fields other than the three
-            ``Tm_*`` values are optional. Intended for the web UI, which
-            already has these results cached from prior single-curve runs
-            and doesn't want them recomputed on every concentration-mode
+        precomputed_tms : optional {curve_name: {"Tm": {label: Tm, ...},
+            "base_b": (m, b), "base_ub": (m, b), "converged": bool}} (Tm in
+            °C, None where unknown). When present for a given curve name, the
+            expensive per-curve ``raw_tm`` / ``vant_hoff`` / ``fit`` pipeline
+            is skipped and the supplied values are used directly. Labels are
+            free: "raw", "vh" and "fit" take the place of the pipeline's Tms,
+            and any other label (e.g. "gf" for global-fit Tms) gets its own
+            series. Fields other than ``Tm`` are optional. Intended for the web UI,
+            which already has these results cached from prior single-curve
+            runs and doesn't want them recomputed on every concentration-mode
             switch. Callers are responsible for making sure the cached
             values were produced with the same baseline windows as the
             current curves.
+        extra_tms : optional {label: {curve_name: Tm (°C)}}, Tms from any
+            other source (another program, DSC, chosen by hand). Each label
+            gets its own regression in ``series`` and its own entry in each
+            curve's ``Tm``. A curve without a value (or None / NaN) is left
+            out of that label's series. The labels "raw", "vh" and "fit" are
+            reserved, and curve names must belong to this set (ValueError
+            otherwise). Curves skipped by the pipeline (failed or
+            out-of-window raw Tm) are left out of every series.
         """
+        extra = self._check_extra_tms(extra_tms)
+        precomputed_tms = _check_precomputed_tms(precomputed_tms)
+        cached = tuple(dict.fromkeys(
+            lbl for e in precomputed_tms.values() for lbl in e["Tm"]
+            if lbl not in TM_LABELS))
+        both = sorted(set(cached) & set(extra))
+        if both:
+            raise ValueError(f"label(s) {both} given in both precomputed_tms "
+                             f"and extra_tms; use one of them per label")
+        labels = TM_LABELS + cached + tuple(extra)
+        no_tm = dict.fromkeys(labels)
         if self.struct_type == "monomer":
             return ConcDepResult(
                 struct_type = self.struct_type,
@@ -734,7 +902,6 @@ class MultiCurves(Sequence[SingleCurve]):
 
         per_curve: list[ConcentrationCurve] = []
         skipped: list[dict] = []
-        precomputed_tms = dict(precomputed_tms) if precomputed_tms else {}
 
         for c in self.curves:
             if not np.isfinite(c.oligoC) or c.oligoC <= 0:
@@ -746,17 +913,17 @@ class MultiCurves(Sequence[SingleCurve]):
             except ValueError as e:
                 skipped.append({"name": c.name, "reason": str(e)})
                 continue
+            user = {lbl: extra[lbl].get(c.name) for lbl in extra}
 
             cache = precomputed_tms.get(c.name)
             if cache is not None:
                 # Trust the caller-supplied per-curve Tms; skip the fit pipeline.
+                tms = cache["Tm"]
                 per_curve.append(ConcentrationCurve(
                     name       = c.name,
                     oligoC     = c.oligoC,
                     c0         = c.c0,
-                    Tm_raw     = cache.get("Tm_raw"),
-                    Tm_vH      = cache.get("Tm_vH"),
-                    Tm_fit     = cache.get("Tm_fit"),
+                    Tm         = {**no_tm, **tms, **user},
                     lnCT       = float(np.log(c.c_eff)),
                     T_used     = TT,
                     signal     = y,
@@ -790,9 +957,11 @@ class MultiCurves(Sequence[SingleCurve]):
                 name       = c.name,
                 oligoC     = c.oligoC,
                 c0         = c.c0,
-                Tm_raw     = raw_res.Tm,
-                Tm_vH      = vh_res.Tm if vh_res.ok else None,
-                Tm_fit     = fit.Tm    if fit.ok    else None,
+                Tm         = {**no_tm,
+                              "raw": raw_res.Tm,
+                              "vh":  vh_res.Tm if vh_res.ok else None,
+                              "fit": fit.Tm    if fit.ok    else None,
+                              **user},
                 lnCT       = float(np.log(c.c_eff)),
                 T_used     = TT,
                 signal     = y,
@@ -811,67 +980,48 @@ class MultiCurves(Sequence[SingleCurve]):
         else:
             error = None
 
-        series_raw = self._regress(per_curve, "raw")
-        series_vh  = self._regress(per_curve, "vh")
-        series_fit = self._regress(per_curve, "fit")
-
-        result = ConcDepResult(
+        return ConcDepResult(
             ok                 = error is None,
             struct_type        = self.struct_type,
             self_complementary = self.self_complementary,
             per_curve          = per_curve,
             skipped            = skipped,
-            series_raw         = series_raw,
-            series_vh          = series_vh,
-            series_fit         = series_fit,
+            series             = {lbl: self._regress(per_curve, lbl) for lbl in labels},
             error              = error
         )
-        return result
 
+    def _check_extra_tms(self, extra_tms) -> dict[str, dict[str, Optional[float]]]:
+        """extra_tms validated: {label: {curve name: Tm °C or None}}."""
+        if not extra_tms:
+            return {}
+        names = {c.name for c in self.curves}
+        out = {}
+        for label, tms in extra_tms.items():
+            if not isinstance(label, str) or not label:
+                raise ValueError(f"extra_tms labels must be non-empty strings, got {label!r}")
+            if label in TM_LABELS:
+                raise ValueError(f"extra_tms label {label!r} is reserved; "
+                                 f"{list(TM_LABELS)} are filled by conc_dependency")
+            if not isinstance(tms, Mapping):
+                raise ValueError(f"extra_tms[{label!r}] must map curve names to Tm (°C), "
+                                 f"got {type(tms).__name__}")
+            unknown = sorted(set(tms) - names, key=str)
+            if unknown:
+                raise ValueError(f"extra_tms[{label!r}] names no curve of this set: {unknown}")
+            out[label] = {n: _tm_or_none(v, f"extra_tms[{label!r}][{n!r}]")
+                          for n, v in tms.items()}
+        return out
 
-    def _regress(self, per_curve, method: str) -> ConcentrationSeries:
+    def _regress(self, per_curve, label: str) -> ConcentrationSeries:
         """Regress 1/Tm vs ln c_eff (= ln(C_T/f) for equal strands) for one
-        Tm-extraction method."""
-        tm_K, ct_M = [], []
-        for p in per_curve:
-            v = p.Tm_K(method)
-            if v is not None and np.isfinite(v) and v > 0:
-                tm_K.append(v)
-                ct_M.append(p.c_eff)
-        if len(tm_K) < 2:
-            return ConcentrationSeries(
-                method=method,
-                error=f"only {len(tm_K)} usable Tm value(s); need at least 2")
-        try:
-            vh = methods.vant_hoff_concentration(np.array(tm_K), c_eff=np.array(ct_M))
-        except ValueError as e:
-            return ConcentrationSeries(method=method, error=str(e))
-
-        ln_ct_line = np.linspace(float(vh["ln_ct"].min()), float(vh["ln_ct"].max()), 50)
-        return ConcentrationSeries(
-            method      = method,
-            ok          = True,
-            n           = len(tm_K),
-            dH          = vh["dH"],
-            dS          = vh["dS"],
-            dG          = vh["dG_37"],
-            r_squared   = vh["r_squared"],
-            slope       = vh["slope"],
-            intercept   = vh["intercept"],
-            ln_ct       = vh["ln_ct"],
-            inv_tm      = vh["inv_tm"],
-            ln_ct_line  = ln_ct_line,
-            inv_tm_line = vh["slope"] * ln_ct_line + vh["intercept"],
-            SE_dH       = vh["SE_dH"],
-            SE_dS       = vh["SE_dS"],
-            SE_dG       = vh["SE_dG"],
-            cov_dH_dS   = vh["cov_dH_dS"],
-            SE_note     = vh["SE_note"],
-        )
-
+        Tm label."""
+        return _regress_tms(label, [p.Tm_K(label) for p in per_curve],
+                            [p.c_eff for p in per_curve])
 
 
 __all__ = [
     "SingleCurve",
     "MultiCurves",
+    "tm_series",
+    "TM_LABELS",
 ]

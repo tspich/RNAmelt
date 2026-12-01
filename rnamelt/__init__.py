@@ -13,7 +13,9 @@ Public API:
 
     m = MultiCurves([c1, c2, c3])
     m.global_fit()                     # → GlobalFit
-    m.conc_dependency()                # → ConcDepResult
+    m.conc_dependency()                # → ConcDepResult, .series[label]
+
+    tm_series(Tm, oligoC)              # → ConcentrationSeries from any Tms
 
 Curves are independent: each carries its own concentration and baseline
 windows (given, or auto-detected when omitted), so a MultiCurves may hold
@@ -30,6 +32,8 @@ overrides), or per call on its analysis methods.
 from rnamelt.api import (
     SingleCurve,
     MultiCurves,
+    TM_LABELS,
+    tm_series,
 )
 from rnamelt.methods import (
     BOUNDS_MODES,
@@ -58,6 +62,8 @@ __all__ = [
     # analysis entry points
     "SingleCurve",
     "MultiCurves",
+    "tm_series",
+    "TM_LABELS",
     # per-curve results
     "RawTm",
     "VanHoffFit",

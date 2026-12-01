@@ -150,7 +150,7 @@ def _run_single(df: pd.DataFrame, params: Mapping[str, Any],
         "base_b_r":         raw.base_b  if raw.ok else None,
         "base_ub_r":        raw.base_ub if raw.ok else None,
         "vantHoff":         _vh_payload(vh),
-        "fit_result":       _fit_payload(fit, T_used, signal_used),
+        "fit_result":       _fit_payload(fit, T_used, signal_used, curve.temps),
         "baseline_windows": baseline_windows,
     }
     return safe_json(payload)
@@ -218,7 +218,7 @@ def _vh_payload(vh) -> dict | None:
     }
 
 
-def _fit_payload(fit, T_used, signal_used) -> dict | None:
+def _fit_payload(fit, T_used, signal_used, fit_T) -> dict | None:
     if fit is None:
         return None
     if not fit.ok:
@@ -234,6 +234,8 @@ def _fit_payload(fit, T_used, signal_used) -> dict | None:
         "base_ub_f":  list(fit.base_ub)  if fit.base_ub  is not None else None,
         "base_med_f": list(fit.base_med) if fit.base_med is not None else None,
         "fit":        fit.curve_fit,
+        # temperatures of `fit` (the whole curve, not only the fit window)
+        "fit_T":      fit_T,
         # derivative of the measured signal in the fit window (plotted with the fit)
         "derivative": -np.gradient(signal_used, T_used),
         "converged":  fit.converged,
@@ -282,7 +284,7 @@ def _run_multi(df: pd.DataFrame, params: Mapping[str, Any]) -> dict:
             "fit":        c.fit,
             "T_used":     c.T_used,
             "signal":     c.signal,
-            "signal_all": c.signal_all,
+            "signal_all": _aligned_signal(df, c.name),
         })
 
     payload = {
@@ -336,16 +338,16 @@ def _run_concentration(df: pd.DataFrame, params: Mapping[str, Any]) -> dict:
             "c0":         c.c0,
             "c_eff":      c.c_eff,
             "lnCT":       c.lnCT,
-            "TmRaw":      c.Tm_raw,
-            "TmvH":       c.Tm_vH,
-            "Tmfit":      c.Tm_fit,
-            "TmRaw_K":    c.Tm_raw_K,
-            "TmvH_K":     c.Tm_vH_K,
-            "Tmfit_K":    c.Tm_fit_K,
+            "TmRaw":      c.Tm.get("raw"),
+            "TmvH":       c.Tm.get("vh"),
+            "Tmfit":      c.Tm.get("fit"),
+            "TmRaw_K":    c.Tm_K("raw"),
+            "TmvH_K":     c.Tm_K("vh"),
+            "Tmfit_K":    c.Tm_K("fit"),
             "converged":  c.converged,
             "T_used":     c.T_used,
             "signal":     c.signal,
-            "signal_all": c.signal_all,
+            "signal_all": _aligned_signal(df, c.name),
             "base_b":     list(c.base_b)  if c.base_b  is not None else None,
             "base_ub":    list(c.base_ub) if c.base_ub is not None else None,
         })
@@ -359,14 +361,18 @@ def _run_concentration(df: pd.DataFrame, params: Mapping[str, Any]) -> dict:
         "T_used":             T_used_ref,
         "per_curve":          per_curve,
         "skipped":            list(cdr.skipped),
-        "series":             {
-            "raw": _series_payload(cdr.series_raw),
-            "vh":  _series_payload(cdr.series_vh),
-            "fit": _series_payload(cdr.series_fit),
-        },
+        "series":             {label: _series_payload(s)
+                               for label, s in cdr.series.items()},
         "error":              cdr.error,
     }
     return safe_json(payload)
+
+
+def _aligned_signal(df: pd.DataFrame, column: str) -> np.ndarray:
+    """The column's signal aligned with T_all, NaN where it has no data (as
+    in single mode). SingleCurve.signal has the NaNs dropped, so it lines up
+    with T_all only when the CSV has one temperature block without gaps."""
+    return np.asarray(df[column], dtype=float)
 
 
 def _finite_or_none(v) -> float | None:
@@ -379,8 +385,11 @@ def _finite_or_none(v) -> float | None:
 
 
 def _clean_cache(entry: Mapping[str, Any]) -> dict:
-    """One precomputed_tms entry from JS, with unusable values as None."""
-    clean = {k: _finite_or_none(entry.get(k)) for k in ("Tm_raw", "Tm_vH", "Tm_fit")}
+    """One precomputed_tms entry from JS ({Tm_raw, Tm_vH, Tm_fit, base_b,
+    base_ub, converged}) in the API's form, with unusable values as None."""
+    clean = {"Tm": {label: _finite_or_none(entry.get(key))
+                    for label, key in (("raw", "Tm_raw"), ("vh", "Tm_vH"),
+                                       ("fit", "Tm_fit"))}}
     for k in ("base_b", "base_ub"):
         v = entry.get(k)
         pair = [_finite_or_none(x) for x in v] if isinstance(v, (list, tuple)) and len(v) == 2 else [None]

@@ -25,7 +25,7 @@ Units
     dH         kcal/mol
     dS         kcal/(mol K)
     dG         kcal/mol at 37 C
-    Tm         degrees C — ConcentrationCurve also exposes Tm_*_K in Kelvin
+    Tm         degrees C — ConcentrationCurve.Tm_K(label) gives Kelvin
     SE_*       standard errors, same units as the value; cov_dH_dS in
                kcal²/(mol²·K). None when undefined, SE_note says why
                (it may also carry a caveat alongside values)
@@ -39,8 +39,9 @@ Units
 """
 
 from __future__ import annotations
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 
+from types import MappingProxyType
 from typing import NamedTuple, Optional
 
 import numpy as np
@@ -154,17 +155,17 @@ class GlobalFit(NamedTuple):
             f"Tm_fit={[c.Tm for c in self.curves]}))")
 
 class ConcentrationCurve(NamedTuple):
-    """One curve in a concentration series — Tm by all three extractions.
+    """One curve in a concentration series, with its Tm from every source.
 
-    `*_K` fields are the same Tm in Kelvin, which is what the 1/Tm
-    regression consumes.
+    ``Tm`` maps a label to the Tm in °C (None if that source failed):
+    "raw", "vh" and "fit" from the analyses, then any ``extra_tms`` labels
+    of ``conc_dependency``. ``Tm_K(label)`` gives it in Kelvin, which is
+    what the 1/Tm regression consumes.
     """
     name:       str
     oligoC:     Optional[float]               = None
     c0:         Optional[float]               = None
-    Tm_raw:     Optional[float]               = None
-    Tm_vH:      Optional[float]               = None
-    Tm_fit:     Optional[float]               = None
+    Tm:         Mapping[str, Optional[float]] = MappingProxyType({})
     lnCT:       Optional[float]               = None
     T_used:     Optional[np.ndarray]          = None
     signal:     Optional[np.ndarray]          = None
@@ -175,39 +176,17 @@ class ConcentrationCurve(NamedTuple):
     c_eff:      Optional[float]               = None    # M; lnCT = ln(c_eff)
     converged:  Optional[bool]                = None    # fit stopped before max_nfev; None if no fit
 
-    @staticmethod
-    def _to_K(T_C: Optional[float]) -> Optional[float]:
-        """°C → K, passing through None / non-finite as None."""
+    def Tm_K(self, label: str) -> Optional[float]:
+        """Tm in Kelvin for ``label``; None if missing or not finite."""
         from rnamelt import constants
+        T_C = self.Tm.get(label)
         if T_C is None or not np.isfinite(T_C):
             return None
         return float(T_C - constants.T0)
 
-    @property
-    def Tm_raw_K(self) -> Optional[float]:
-        """Baseline-intersection Tm in Kelvin."""
-        return self._to_K(self.Tm_raw)
-
-    @property
-    def Tm_vH_K(self) -> Optional[float]:
-        """van't Hoff Tm in Kelvin."""
-        return self._to_K(self.Tm_vH)
-
-    @property
-    def Tm_fit_K(self) -> Optional[float]:
-        """Full-fit Tm in Kelvin."""
-        return self._to_K(self.Tm_fit)
-
-    def Tm_K(self, method: str) -> Optional[float]:
-        """Tm in Kelvin for `method` in {"raw", "vh", "fit"}."""
-        return {
-            "raw": self.Tm_raw_K,
-            "vh":  self.Tm_vH_K,
-            "fit": self.Tm_fit_K,
-        }[method]
-
 class ConcentrationSeries(NamedTuple):
-    """1/Tm vs ln(C_T/f) linear regression for one Tm-extraction method."""
+    """1/Tm vs ln(C_T/f) linear regression for one Tm source; ``method`` is
+    its label ("raw", "vh", "fit", or a user label)."""
     method:      str
     ok:          bool                 = False
     error:       Optional[str]        = None
@@ -231,17 +210,16 @@ class ConcentrationSeries(NamedTuple):
 
 class ConcDepResult(NamedTuple):
     """Return value of `MultiCurves.conc_dependency()`. ``ok`` is True when
-    at least two curves gave a usable Tm; each ``series_*`` has its own
-    ``ok`` / ``error``."""
-    ok:                 bool                         = False
-    struct_type:        str                          = "heterodimer"
-    self_complementary: bool                         = False
-    per_curve:          Sequence[ConcentrationCurve] = ()
-    skipped:            Sequence[dict]               = ()
-    series_raw:         ConcentrationSeries          = ConcentrationSeries(method='raw')
-    series_vh:          ConcentrationSeries          = ConcentrationSeries(method='vh')
-    series_fit:         ConcentrationSeries          = ConcentrationSeries(method='fit')
-    error:              Optional[str]                = None
+    at least two curves gave a usable Tm. ``series`` maps each Tm label
+    ("raw", "vh", "fit", then the ``extra_tms`` labels) to its regression,
+    each with its own ``ok`` / ``error``."""
+    ok:                 bool                           = False
+    struct_type:        str                            = "heterodimer"
+    self_complementary: bool                           = False
+    per_curve:          Sequence[ConcentrationCurve]   = ()
+    skipped:            Sequence[dict]                 = ()
+    series:             Mapping[str, ConcentrationSeries] = MappingProxyType({})
+    error:              Optional[str]                  = None
 
     def __repr__(self) -> str:
         if self.error:
@@ -250,8 +228,7 @@ class ConcDepResult(NamedTuple):
             f"self_complementary={self.self_complementary}, "
             f"per_curve=ConcentrationCurve({len(self.per_curve)}, "
             f"oligoC={[c.oligoC for c in self.per_curve]}, "
-            f"Tm_raw={[c.Tm_raw for c in self.per_curve]}, "
-            f"Tm_vH={[c.Tm_vH for c in self.per_curve]}, "
-            f"Tm_fit={[c.Tm_fit for c in self.per_curve]}))")
+            f"Tm={[dict(c.Tm) for c in self.per_curve]}), "
+            f"series={list(self.series)})")
 
 

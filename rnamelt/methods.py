@@ -250,6 +250,7 @@ class BoundsSettings(_Settings):
     mode: str = "unbounded"
     dH: tuple = (-200.0, 0.0)
     dS: tuple = (-5.0, 0.0)
+    unfolded: Optional[tuple] = None
 
     def __post_init__(self):
         self._set("mode", _BOUNDS_MODE_ALIASES.get(self.mode, self.mode))
@@ -257,6 +258,14 @@ class BoundsSettings(_Settings):
             raise ValueError(f"unknown bounds mode {self.mode!r}; valid: {list(BOUNDS_MODES)}")
         self._set("dH", _interval("bounds", "dH", self.dH))
         self._set("dS", _interval("bounds", "dS", self.dS))
+        if self.unfolded is not None:
+            try:
+                m2, b2 = self.unfolded
+            except (TypeError, ValueError):
+                raise ValueError(f"bounds['unfolded'] must be a (slope, intercept) pair, "
+                    f"got {self.unfolded!r}")
+            self._set("unfolded", (_finite("bounds", "unfolded slope", m2),
+                                   _finite("bounds", "unfolded intercept", b2)))
 
 
 @dataclass(frozen=True)
@@ -571,8 +580,12 @@ def _fit_bounds(mode=None, bounds=None):
         m1, m2 = (0.0, inf), (0.0, 0.0)
     else:  # "unbounded"
         m1, m2 = (-inf, inf), (-inf, inf)
-    return ([dH_lo, dS_lo, m1[0], -inf, m2[0], -inf],
-            [dH_hi, dS_hi, m1[1],  inf, m2[1],  inf])
+    b2 = (-inf, inf)
+    if b.unfolded is not None:
+        m2 = (b.unfolded[0], b.unfolded[0])
+        b2 = (b.unfolded[1], b.unfolded[1])
+    return ([dH_lo, dS_lo, m1[0], -inf, m2[0], b2[0]],
+            [dH_hi, dS_hi, m1[1],  inf, m2[1], b2[1]])
 
 
 _FD_JAC = ("2-point", "3-point", "cs")

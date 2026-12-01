@@ -29,7 +29,7 @@ Requires Python ≥ 3.10.
 
 ```python
 import pandas as pd
-from rnamelt import SingleCurve, MultiCurves
+from rnamelt import SingleCurve, MultiCurves, tm_series
 
 df = pd.read_csv("melt.csv")         # column 0: temperature (°C); then one column per curve
 T = df.iloc[:, 0].to_numpy(float)
@@ -48,6 +48,11 @@ m = MultiCurves([SingleCurve(T, df[col].to_numpy(float), name=col, oligoC=o)
                  for col, o in {"s1": 0.5, "s2": 5.0, "s3": 50.0}.items()])
 gf  = m.global_fit()                 # one ΔH / ΔS shared by all curves
 cdr = m.conc_dependency()            # 1/Tm vs ln(C_T/f)
+cdr.series["fit"].dH                 # one regression per Tm label: raw, vh, fit
+
+# Tms from any other source, with or without curves
+cdr = m.conc_dependency(extra_tms={"DSC": {"s1": 44.2, "s2": 48.6, "s3": 53.0}})
+s = tm_series(Tm=[44.2, 48.6, 53.0], oligoC=[0.5, 5.0, 50.0], label="DSC")
 ```
 
 Data and concentration are all a default run needs. Baseline windows are
