@@ -74,33 +74,35 @@ c = SingleCurve(T, signal, oligoC=0.5, vh={"border": 0.2})
 c.fit(bounds_mode="unbounded", strategy="multistart")
 ```
 
+A fit whose model Tm lies outside the fit window `[fold_low_T, unf_high_T]`
+is rejected (`ok=False`). This usually means the fit missed the transition.
+For a curve cut before the end of its transition, turn the check off with
+`tm_check`. `global_fit` also takes a list of curve names, which skips the
+check for those curves only. The web app always applies the check.
+
+A cut curve also has no data to fix its unfolded slope.
+`bounds_mode="flat_unfolded"` holds that slope at 0, and
+`bounds={"unfolded": (slope, intercept)}` holds the whole unfolded baseline
+fixed. Set either on the cut curve only:
+
+```python
+cut = SingleCurve(T, signal, oligoC=2.0, name="s4", bounds={"mode": "flat_unfolded"})
+cut.fit(tm_check=False)
+gf = MultiCurves([*curves, cut]).global_fit(tm_check=["s4"])   # every curve checked except s4
+```
+
+`global_fit` solves the shared fit by variable projection by default: it
+optimises ΔH and ΔS only and solves each curve's baselines exactly. It gives
+the same result as optimising everything together, and is much faster with
+many curves. With a robust `solver["loss"]` it falls back to that joint fit.
+`algorithm="joint"` or `"projection"` chooses one explicitly.
+
 Plotting (needs `rnamelt[plots]`):
 
 ```python
 from rnamelt import plots
 plots.plot_single(c); plots.plot_multi(gf); plots.plot_concentration(cdr)
 ```
-
-### Upgrading from 0.1.x
-
-The API was rewritten around `SingleCurve` / `MultiCurves`. `MeltAnalysis`,
-the `analyze_*` helpers and the command-line tool are gone, and `oligoC` is
-now required for dimers.
-
-## Development
-
-```bash
-git clone https://github.com/tspich/RNAmelt
-cd RNAmelt
-pip install -e '.[plots]'
-
-pytest tests/
-python -m build               # sdist + wheel into dist/
-python -m http.server 8000    # browser app at http://localhost:8000
-```
-
-The browser page is `index.html`; it talks to the package through
-`rnamelt/web_bridge.py`.
 
 ## License
 

@@ -111,6 +111,7 @@ tailwind.config = {
         <a class="toc-link indent" href="#api-windows">Baseline windows</a>
         <a class="toc-link indent" href="#api-multi">MultiCurves</a>
         <a class="toc-link indent" href="#api-settings">Settings</a>
+        <a class="toc-link indent" href="#api-cut">Cut curves</a>
         <a class="toc-link indent" href="#api-seeds">Starting values</a>
         <a class="toc-link indent" href="#api-results">Results</a>
         <a class="toc-link indent" href="#api-plotting">Plotting</a>
@@ -175,7 +176,7 @@ tailwind.config = {
             <tr><td>van't Hoff border</td><td><code>0.15</code></td><td>Fraction of θ trimmed at each end of the van't Hoff regression; larger keeps fewer, more central points (0–0.5).</td></tr>
             <tr><td>lin_init</td><td><code>10</code></td><td>Number of first / last points averaged to seed the baseline intercepts of the fit.</td></tr>
             <tr><td>ΔH start, ΔS start</td><td>van't Hoff</td><td>Starting values of the non-linear fit (folding, so negative). ΔS is in cal/(mol·K), like the results. A value you leave blank comes from the van't Hoff estimate.</td></tr>
-            <tr><td>Baseline slopes</td><td><code>unbounded</code></td><td><code>unbounded</code>: free · <code>loose_folded</code>: folded slope ≥ 0 · <code>loose_unfolded</code>: unfolded slope ≥ 0 · <code>positive</code>: both ≥ 0.</td></tr>
+            <tr><td>Baseline slopes</td><td><code>unbounded</code></td><td><code>unbounded</code>: free · <code>loose_folded</code>: folded slope ≥ 0 · <code>loose_unfolded</code>: unfolded slope ≥ 0 · <code>positive</code>: both ≥ 0 · <code>flat_unfolded</code>: folded slope ≥ 0, unfolded slope held at 0. Use it for a curve cut before its unfolded plateau, where no data fix the unfolded slope. Applies to every curve, the shared-ΔH fit included.</td></tr>
             <tr><td>Fit strategy</td><td><code>single</code></td><td><code>multistart</code> runs one fit per ΔH seed and keeps the best — slower, but more robust for hard curves. Not used by the multi (shared ΔH) fit.</td></tr>
           </tbody>
         </table>
@@ -305,7 +306,7 @@ s = tm_series(Tm=[44.2, 48.6, 53.0], oligoC=[0.5, 5.0, 50.0], label="DSC")</code
             <tr><td><code>solver</code></td><td><code>SolverSettings</code></td><td><code>scipy.optimize.least_squares</code> options: <code>max_nfev</code>, tolerances, <code>loss</code>, <code>f_scale</code>, <code>x_scale</code>, …</td></tr>
             <tr><td><code>vh</code></td><td><code>VanHoffSettings</code></td><td>van't Hoff: <code>border</code> (θ range kept), <code>T_scale</code></td></tr>
             <tr><td><code>fit_init</code></td><td><code>FitInitSettings</code></td><td>starting values: <code>seed_from</code>, <code>dH_init</code>, <code>dS_init</code>, <code>lin_init</code>, <code>b1_init</code>, <code>b2_init</code>, fallbacks</td></tr>
-            <tr><td><code>bounds</code></td><td><code>BoundsSettings</code></td><td><code>mode</code> (baseline slopes: <code>unbounded</code> · <code>loose_folded</code> · <code>loose_unfolded</code> · <code>positive</code>; <code>loose</code> is an alias of <code>loose_folded</code>), <code>dH</code> / <code>dS</code> boxes</td></tr>
+            <tr><td><code>bounds</code></td><td><code>BoundsSettings</code></td><td><code>mode</code> (baseline slopes: <code>unbounded</code> · <code>loose_folded</code> · <code>loose_unfolded</code> · <code>positive</code> · <code>flat_unfolded</code>; <code>loose</code> is an alias of <code>loose_folded</code>), <code>dH</code> / <code>dS</code> boxes, <code>unfolded</code> (a <code>(slope, intercept)</code> pair holding the whole unfolded baseline fixed)</td></tr>
             <tr><td><code>multistart</code></td><td><code>MultistartSettings</code></td><td><code>dH_seeds</code></td></tr>
           </tbody>
         </table>
@@ -321,6 +322,22 @@ m.conc_dependency(fit_init={"seed_from": "user", "dH_init": -100, "dS_init": -0.
 m.global_fit(bounds={"dH": (-250, 0)})</code></pre>
         <p>In <code>global_fit</code>, the settings that define the shared ΔH/ΔS — the solver, <code>seed_from</code>, and the dH/dS starting values, fallbacks and boxes — must agree across curves. A conflict raises <code>ValueError</code> naming the setting; passing it in the call resolves it.</p>
 
+        <h3 id="api-cut">Cut curves and the global-fit algorithm</h3>
+        <p>A curve cut before its unfolded plateau has no data to fix the unfolded slope. <code>bounds_mode="flat_unfolded"</code> holds that slope at 0 (and keeps the folded slope ≥ 0). <code>bounds={"unfolded": (slope, intercept)}</code> holds the whole unfolded baseline fixed, e.g. at the plateau a global fit gave for that curve. Set either per curve, so only the cut curves are constrained.</p>
+        <p>A fit whose model T<sub>m</sub> lies outside its fit window <code>[fold_low_T, unf_high_T]</code> is rejected (<code>ok = False</code>), as it usually means the fit missed the transition. For a curve cut before the end of its transition, turn the check off with <code>tm_check</code>. <code>global_fit</code> also takes a list of curve names and skips the check for those curves only. The web app always applies the check.</p>
+<pre><code>cut = SingleCurve(T, signal, oligoC=2.0, name="s4", bounds={"mode": "flat_unfolded"})
+cut.fit(tm_check=False)
+gf = MultiCurves([*curves, cut]).global_fit(tm_check=["s4"])   # every curve checked except s4</code></pre>
+        <p><code>global_fit(algorithm=...)</code> chooses how the shared fit is solved. Both minimise the same sum of squares with the same windows and bounds, so they give the same result:</p>
+        <table>
+          <thead><tr><th>algorithm</th><th>Method</th></tr></thead>
+          <tbody>
+            <tr><td><code>"auto"</code> (default)</td><td><code>"projection"</code> for the linear loss, <code>"joint"</code> for a robust <code>solver["loss"]</code></td></tr>
+            <tr><td><code>"projection"</code></td><td>optimises ΔH and ΔS only. For each trial, every curve's baselines are solved exactly, since the model is linear in them. Much faster with many curves or weakly determined baselines. Needs <code>loss="linear"</code> and ignores <code>b1_init</code> / <code>b2_init</code>.</td></tr>
+            <tr><td><code>"joint"</code></td><td>optimises ΔH, ΔS and all baselines together</td></tr>
+          </tbody>
+        </table>
+
         <h3 id="api-seeds">Starting values</h3>
         <p>The dH / dS starting values follow <code>fit_init["seed_from"]</code>:</p>
         <table>
@@ -335,13 +352,13 @@ m.global_fit(bounds={"dH": (-250, 0)})</code></pre>
         <p>The van't Hoff dH and dS are used as a pair: if either falls outside the fit bounds (<code>bounds["dH"]</code>, <code>bounds["dS"]</code>), both fall back. <code>SingleFit.seed</code> and <code>GlobalFit.seed</code> report the values used and where each came from.</p>
 
         <h3 id="api-results">Results</h3>
-        <p>Every analysis returns a NamedTuple from <code>rnamelt.results</code>: <code>RawTm</code>, <code>VanHoffFit</code>, <code>SingleFit</code>, <code>GlobalFit</code> (holds <code>GlobalFitCurve</code>s) and <code>ConcDepResult</code> (holds <code>ConcentrationCurve</code>s and three <code>ConcentrationSeries</code>). A failed analysis is <strong>returned, not raised</strong>: <code>ok</code> is <code>False</code> and <code>error</code> says why — check <code>ok</code> before reading values.</p>
+        <p>Every analysis returns a NamedTuple from <code>rnamelt.results</code>: <code>RawTm</code>, <code>VanHoffFit</code>, <code>SingleFit</code>, <code>GlobalFit</code> (holds <code>GlobalFitCurve</code>s) and <code>ConcDepResult</code> (holds <code>ConcentrationCurve</code>s and, in <code>series</code>, one <code>ConcentrationSeries</code> per T<sub>m</sub> label). A failed analysis is <strong>returned, not raised</strong>: <code>ok</code> is <code>False</code> and <code>error</code> says why — check <code>ok</code> before reading values.</p>
         <ul class="disc">
           <li><code>converged = False</code>: the solver stopped at <code>max_nfev</code>. The best result is returned anyway, with a <code>ConvergenceWarning</code>.</li>
           <li><code>SingleFit</code>, <code>GlobalFit</code> and each <code>ConcentrationSeries</code> carry standard errors <code>SE_dH</code>, <code>SE_dS</code>, <code>SE_dG</code> and <code>cov_dH_dS</code> (<code>SingleFit</code> also <code>SE_Tm</code>) — from the fit covariance s²·(JᵀJ)⁻¹, or from the scatter about the regression line (needs ≥ 3 curves). The ΔG error includes the ΔH–ΔS covariance. When undefined (2 curves, ΔH / ΔS at a bound) they are <code>None</code> and <code>SE_note</code> says why.</li>
-          <li>A fit whose model Tm lies outside the fitted temperature range did not find the transition and is returned with <code>ok = False</code>.</li>
+          <li>A fit whose model Tm lies outside the fitted temperature range did not find the transition and is returned with <code>ok = False</code> (see <a href="#api-cut"><code>tm_check</code></a>).</li>
         </ul>
-        <p>Units: ΔH in kcal/mol, ΔS in kcal/(mol·K), ΔG in kcal/mol at 37 °C, Tm in °C (<code>ConcentrationCurve</code> also gives <code>Tm_*_K</code> in K), C<sub>T</sub> (<code>c0</code>) in M, <code>oligoC</code> in µM, baselines as <code>(slope, intercept)</code>.</p>
+        <p>Units: ΔH in kcal/mol, ΔS in kcal/(mol·K), ΔG in kcal/mol at 37 °C, Tm in °C (<code>ConcentrationCurve.Tm_K(label)</code> gives K), C<sub>T</sub> (<code>c0</code>) in M, <code>oligoC</code> in µM, baselines as <code>(slope, intercept)</code>.</p>
 
         <h3 id="api-plotting">Plotting <span class="text-muted text-sm">(optional — needs matplotlib)</span></h3>
         <p>matplotlib is only imported by <code>rnamelt.plots</code>, so the browser bundle never loads it.</p>

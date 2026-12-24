@@ -434,12 +434,6 @@ class SingleCurve:
         curve's settings for this call only.
         """
         vh_s = self.vh.updated(vh)
-        if self.struct_type == "monomer":
-            return VanHoffFit(
-                ok=False,
-                error="van't Hoff linearisation is not defined for monomers "
-                      "— Tm is concentration-independent for intramolecular folding",
-            )
 
         if base_b is None or base_ub is None:
             r = self.raw_tm()
@@ -704,7 +698,7 @@ class MultiCurves(Sequence[SingleCurve]):
         solver: Optional[Mapping[str, Any]] = None,
         vh: Optional[Mapping[str, Any]] = None,
         tm_check: Union[bool, Sequence[str]] = True,
-        algorithm: str = "joint",
+        algorithm: str = "auto",
     ) -> GlobalFit:
         """Joint two-state fit: one dH / dS shared by all curves, baselines
         per curve.
@@ -724,12 +718,13 @@ class MultiCurves(Sequence[SingleCurve]):
             that curve's fit window. True checks every curve, False none,
             and a collection of curve names checks all curves except those
             (e.g. curves cut before the end of their transition).
-        algorithm : "joint" (default) optimises ΔH, ΔS and all baselines
-            together; "projection" optimises ΔH and ΔS only and solves each
-            curve's baselines exactly for every ΔH/ΔS (same objective,
-            windows and bounds, so the same minimum; much faster with many
-            curves). "projection" ignores b1_init / b2_init and needs
-            solver loss="linear".
+        algorithm : "projection" optimises ΔH and ΔS only and solves each
+            curve's baselines exactly for every ΔH/ΔS; "joint" optimises ΔH,
+            ΔS and all baselines together. Same objective, windows and
+            bounds, so the same minimum, but "projection" is much faster
+            with many curves. It ignores b1_init / b2_init and needs solver
+            loss="linear". "auto" (default) uses "projection" for the
+            linear loss and "joint" for a robust one.
         """
         if algorithm not in methods.GLOBAL_ALGORITHMS:
             raise ValueError(f"unknown algorithm {algorithm!r}; "
@@ -783,7 +778,7 @@ class MultiCurves(Sequence[SingleCurve]):
                 solver     = sol,
                 return_converged = True,
                 return_errors    = True,
-                algorithm  = algorithm,
+                algorithm  = methods.resolve_global_algorithm(algorithm, sol),
             )
         except Exception as e:
             return GlobalFit(error=f"global fit failed: {e}", seed=seed_info)

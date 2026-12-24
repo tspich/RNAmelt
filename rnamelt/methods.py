@@ -407,16 +407,14 @@ def vant_hoff(T,
     vh = VanHoffSettings.of(border=border, T_scale=T_scale)
     border, T_scale = vh.border, vh.T_scale
     # ln K(θ) from functions.ln_k_from_theta; at Tm (θ = 1/2) K = 1/c_eff
-    # (4/c0 for a heterodimer, 1/c0 for a homodimer) — see
+    # (4/c0 for a heterodimer, 1/c0 for a homodimer, 1 for a monomer) — see
     # functions.tm_from_therm.
-    if struct_type == 'monomer':
-        raise ValueError("Van't Hoff analysis not possible for monomers")
-    if struct_type not in ('heterodimer', 'homodimer'):
+    if struct_type not in ('heterodimer', 'homodimer', 'monomer'):
         raise ValueError(
             f"unknown struct_type {struct_type!r}; "
             f"valid: 'heterodimer', 'homodimer', 'monomer'"
         )
-    ln_k_tm = -np.log(functions.c_eff(c0, struct_type))
+    ln_k_tm = 0.0 if struct_type == 'monomer' else -np.log(functions.c_eff(c0, struct_type))
 
     # fraction folded from the two linear baselines
     f_folded = [
@@ -589,7 +587,23 @@ def _fit_bounds(mode=None, bounds=None):
 
 
 _FD_JAC = ("2-point", "3-point", "cs")
-GLOBAL_ALGORITHMS = ("joint", "projection")
+GLOBAL_ALGORITHMS = ("auto", "joint", "projection")
+
+
+def resolve_global_algorithm(algorithm, solver=None) -> str:
+    """The global-fit algorithm to run: "auto" is "projection" for the
+    linear loss and "joint" for a robust loss, which "projection" does not
+    support. Raises ValueError for an unknown name, or "projection" with a
+    robust loss."""
+    if algorithm not in GLOBAL_ALGORITHMS:
+        raise ValueError(f"unknown global fit algorithm {algorithm!r}; "
+                         f"valid: {list(GLOBAL_ALGORITHMS)}")
+    loss = SolverSettings.of(solver).loss
+    if algorithm == "auto":
+        return "projection" if loss == "linear" else "joint"
+    if algorithm == "projection" and loss != "linear":
+        raise ValueError(f"algorithm='projection' needs solver loss='linear' (got {loss!r})")
+    return algorithm
 
 
 def _project_baselines(theta, T, y, lo, hi):
@@ -876,7 +890,7 @@ def fit_full_function_multi(
     bounds=None,
     return_errors=False,
     sparse_jacobian=True,
-    algorithm="joint",
+    algorithm="auto",
 ):
     """Joint two-state fit of several curves sharing ΔH / ΔS.
 
@@ -895,6 +909,7 @@ def fit_full_function_multi(
 
     ``algorithm`` (both minimise the same sum of squares with the same
     windows and bounds):
+      "auto"       : "projection" for the linear loss, else "joint" (default).
       "joint"      : least_squares over ΔH, ΔS and all 4·n baselines.
       "projection" : least_squares over ΔH and ΔS only; for every ΔH/ΔS
                      trial each curve's baselines are the exact (bounded)
@@ -904,12 +919,7 @@ def fit_full_function_multi(
                      Baseline seeds (b1_inits / b2_inits) are not used;
                      needs solver loss="linear".
     """
-    if algorithm not in GLOBAL_ALGORITHMS:
-        raise ValueError(f"unknown global fit algorithm {algorithm!r}; "
-                         f"valid: {list(GLOBAL_ALGORITHMS)}")
-    if algorithm == "projection" and SolverSettings.of(solver).loss != "linear":
-        raise ValueError("algorithm='projection' needs solver loss='linear' "
-                         f"(got {SolverSettings.of(solver).loss!r})")
+    algorithm = resolve_global_algorithm(algorithm, solver)
 
     xdata = T
     ydata = ds
