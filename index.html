@@ -204,6 +204,9 @@ tailwind.config = {
   .vhoff-table td { padding:8px 12px; border-bottom:1px solid var(--border); font-family:'DM Mono',monospace; font-size:.85rem; }
   .vhoff-table tr:last-child td { border-bottom:none; }
   .vhoff-table tr:hover td { background:#fafaf8; }
+  /* Row of the curve shown in the sidebar (Results per column) */
+  .vhoff-table tr.row-active td { background:rgba(26,107,74,0.08); font-weight:600; }
+  .vhoff-table tr.row-active td:first-child { box-shadow:inset 3px 0 0 var(--accent); }
 
   .sb-section-title {
     font-size:.7rem; font-weight:600; letter-spacing:.12em;
@@ -1082,6 +1085,7 @@ document.getElementById('colSelect').addEventListener('change', async () => {
     activeCol = newSel;
   }
   updateCTBlocks();
+  highlightColRow();
   runAnalysis();
 });
 
@@ -1173,6 +1177,7 @@ function _highlightMultiPill(col) {
   document.querySelectorAll('.multi-pill').forEach(p => {
     p.classList.toggle('active', p.dataset.col === col);
   });
+  highlightColRow();
 }
 
 // Route the sidebar's four baseline handles to a different curve without
@@ -1721,6 +1726,26 @@ function _windowsMatch(a, b) {
   return true;
 }
 
+// Click a row of "Results per column" to open that curve in single-curve
+// mode, from any mode (as picking it in the column selector).
+document.getElementById('colResultsBody').addEventListener('click', ev => {
+  if (ev.target.closest('button')) return;           // the ✕ remove button
+  const col = ev.target.closest('tr[data-col]')?.dataset.col;
+  if (!col || !dfLoaded) return;
+  const sel = document.getElementById('colSelect');
+  if ([...sel.options].some(o => o.value === col) && sel.value !== col) {
+    sel.value = col;
+    sel.dispatchEvent(new Event('change'));
+  }
+  window.scrollTo({top: 0, behavior: 'smooth'});
+});
+
+// Mark the row of the curve the sidebar is on (activeCol).
+function highlightColRow() {
+  document.querySelectorAll('#colResultsBody tr[data-col]').forEach(tr =>
+    tr.classList.toggle('row-active', tr.dataset.col === activeCol));
+}
+
 function renderColResults() {
   const cols = Object.keys(colResults);
   const sec  = document.getElementById('colResultsSection');
@@ -1729,7 +1754,7 @@ function renderColResults() {
   const fmt = (v, d=2) => (v == null || isNaN(v)) ? '—' : (+v).toFixed(d);
   document.getElementById('colResultsBody').innerHTML = cols.map(c => {
     const e = colResults[c];
-    return `<tr>
+    return `<tr data-col="${c.replace(/"/g, '&quot;')}" class="cursor-pointer${c === activeCol ? ' row-active' : ''}" title="Show this curve">
       <td>${c}</td>
       <td>${fmt(e.TmRaw)}</td>
       <td>${fmt(e.vh?.T_m_vH)}</td>
