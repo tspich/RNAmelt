@@ -104,6 +104,19 @@ from rnamelt import plots
 plots.plot_single(c); plots.plot_multi(gf); plots.plot_concentration(cdr)
 ```
 
+## Example data
+
+`examples/meltr_DS2_heteroduplex.csv`, loaded by the web app's **Example
+data** button, holds nine simulated absorbance melting curves of a two-state
+heteroduplex (data set DS2 of `df.test.data`) from
+[MeltR](https://github.com/JPSieg/MeltR) (MIT licence, copyright (c) 2022
+Jacob Sieg):
+
+> J. P. Sieg, S. J. Arteaga, B. M. Znosko and P. C. Bevilacqua (2023).
+> MeltR software provides facile determination of nucleic acid
+> thermodynamics. *Biophysical Reports* 3(2):100101.
+> <https://doi.org/10.1016/j.bpr.2023.100101>
+
 ## License
 
 [MIT](LICENSE).
